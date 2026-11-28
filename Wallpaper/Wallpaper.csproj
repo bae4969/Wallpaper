@@ -23,6 +23,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <AssemblyMetadata Include="BuildTag" Value="$(WallpaperBuildTag)" Condition="'$(WallpaperBuildTag)' != ''" />
+    <AssemblyMetadata Include="BuildUtc" Value="$(WallpaperBuildUtc)" Condition="'$(WallpaperBuildUtc)' != ''" />
+  </ItemGroup>
+
+  <ItemGroup>
     <EmbeddedResource Include="LinuxMetrics.py" LogicalName="Wallpaper.LinuxMetrics.py" />
     <EmbeddedResource Include="app.ico" LogicalName="Wallpaper.app.ico" />
     <EmbeddedResource Include="WidgetShaders.hlsl" LogicalName="Wallpaper.WidgetShaders.hlsl" />

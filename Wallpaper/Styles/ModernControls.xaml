@@ -473,7 +473,7 @@
         </Setter>
     </Style>
 
-    <!-- ===== 카드·구분선 ===== -->
+    <!-- ===== 카드·구분선·진행률 ===== -->
     <Style x:Key="Bae.Card" TargetType="Border">
         <Setter Property="Background"      Value="{DynamicResource Bae.Surface}"/>
         <Setter Property="BorderBrush"     Value="{DynamicResource Bae.Border}"/>
@@ -485,6 +485,21 @@
         <Setter Property="Height"     Value="1"/>
         <Setter Property="Background" Value="{DynamicResource Bae.Divider}"/>
         <Setter Property="SnapsToDevicePixels" Value="True"/>
+    </Style>
+    <Style TargetType="ProgressBar">
+        <Setter Property="Height" Value="6"/>
+        <Setter Property="Background" Value="{DynamicResource Bae.SurfaceAlt}"/>
+        <Setter Property="Foreground" Value="{DynamicResource Bae.Accent}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ProgressBar">
+                    <Grid>
+                        <Border x:Name="PART_Track" Background="{TemplateBinding Background}" CornerRadius="3"/>
+                        <Border x:Name="PART_Indicator" HorizontalAlignment="Left" Background="{TemplateBinding Foreground}" CornerRadius="3"/>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 
     <!-- ===== 툴팁(설정 창 ⓘ 설명) ===== -->
