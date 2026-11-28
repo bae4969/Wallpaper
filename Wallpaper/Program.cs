@@ -524,6 +524,7 @@ namespace Wallpaper
         IList<SceneDefinition> ISettingsHost.Scenes() { return SceneLibrary.Scenes(); }
         IList<WidgetScript> ISettingsHost.ScriptTypes() { return WidgetScript.All(); }
         void ISettingsHost.ApplyPerformance() { ApplyPerformance(); }
+        void ISettingsHost.RequestShutdown() { Shutdown(); }
         string ISettingsHost.Scene() { return preferences.Scene; }
         void ISettingsHost.ChangeScene(string scene) { ChangeScene(scene); }
 

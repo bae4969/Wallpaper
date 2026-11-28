@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
@@ -10,7 +13,7 @@ using System.Windows.Media.Imaging;
 
 namespace Wallpaper
 {
-    // 설정 창이 앱에 요청하는 일(디스플레이·배경·위젯·장면·성능). device 는 Windows 장치 이름.
+    // 설정 창이 앱에 요청하는 일(디스플레이·배경·위젯·장면·성능·종료). device 는 Windows 장치 이름.
     internal interface ISettingsHost
     {
         IEnumerable<SettingsWindow.DisplayEntry> Displays();
@@ -27,9 +30,10 @@ namespace Wallpaper
         IList<string> SceneUsers(string scene);   // 그 장면을 배경으로 쓰는 디스플레이 이름
         void DeleteScene(string scene);           // 쓰던 화면은 Windows 배경화면으로 돌린다
         void ApplyPerformance();
+        void RequestShutdown();
     }
 
-    // 앱 설정 창: 디스플레이 / 위젯 / 장면 / 성능 탭. 바꾸면 바로 적용·저장한다.
+    // 앱 설정 창: 디스플레이 / 위젯 / 장면 / 성능 / 정보 탭. 바꾸면 바로 적용·저장한다.
     // 위젯 켜고 끄기와 위치·크기는 레이아웃 편집 창에서 한다.
     internal sealed class SettingsWindow : Window
     {
@@ -60,6 +64,13 @@ namespace Wallpaper
         private IList<SceneDefinition> scenes = new List<SceneDefinition>();
         private readonly StackPanel widgetRows = new StackPanel();
         private readonly StackPanel sceneRows = new StackPanel();
+        private Button checkUpdateButton;
+        private Button installUpdateButton;
+        private TextBlock updateStatus;
+        private ProgressBar updateProgress;
+        private CancellationTokenSource updateCts;
+        private UpdateCheckResult latestRelease;
+        private bool updating;
         private readonly TextBlock status;
         private bool loading;
         private int sceneVersion;
@@ -80,7 +91,22 @@ namespace Wallpaper
             layout.RowDefinitions.Add(new RowDefinition());
             layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            layout.Children.Add(new TextBlock { Text = "설정", Style = ModernTheme.Style("Bae.Text.Title") });
+            var titleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            titleRow.Children.Add(new TextBlock { Text = "설정", Style = ModernTheme.Style("Bae.Text.Title"), VerticalAlignment = VerticalAlignment.Center });
+            var versionBadge = new Border
+            {
+                Background = ModernTheme.Brush("Bae.Surface"),
+                BorderBrush = ModernTheme.Brush("Bae.Border"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(8, 2, 8, 2),
+                Margin = new Thickness(10, 3, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock { Text = UpdateService.GetCurrentVersionString(), FontSize = 11, Foreground = ModernTheme.Brush("Bae.TextDim") }
+            };
+            AutomationProperties.SetAutomationId(versionBadge, "HeaderVersionBadge");
+            titleRow.Children.Add(versionBadge);
+            layout.Children.Add(titleRow);
 
             var tabs = new TabControl { Margin = new Thickness(0, 12, 0, 0) };
             AutomationProperties.SetAutomationId(tabs, "SettingsTabs");
@@ -88,6 +114,7 @@ namespace Wallpaper
             tabs.Items.Add(Tab("위젯", "Widgets", WidgetTab()));
             tabs.Items.Add(Tab("장면", "Scenes", SceneTab()));
             tabs.Items.Add(Tab("성능", "Performance", PerformanceTab()));
+            tabs.Items.Add(Tab("정보", "Info", InfoTab()));
             Grid.SetRow(tabs, 1);
             layout.Children.Add(tabs);
 
@@ -103,6 +130,7 @@ namespace Wallpaper
             Grid.SetRow(footer, 3);
             layout.Children.Add(footer);
             Content = layout;
+            Closed += delegate { CancelUpdateOperation(); };
             RefreshDisplays();
         }
 
@@ -472,6 +500,259 @@ namespace Wallpaper
             pauseCard.Margin = new Thickness(0, 10, 0, 0);
             panel.Children.Add(pauseCard);
             return panel;
+        }
+
+        // ---- 정보 탭: 현재 버전 · 수동 업데이트 · 경로 안내 ----
+        private FrameworkElement InfoTab()
+        {
+            var panel = new StackPanel();
+            panel.Children.Add(Label("업데이트", 0));
+
+            var updateCardBody = new StackPanel();
+            var topRow = new Grid();
+            topRow.ColumnDefinitions.Add(new ColumnDefinition());
+            topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var versionTitle = Heading("Wallpaper " + UpdateService.GetCurrentVersionString(),
+                "자동 업데이트 확인 없음 · 버튼을 누를 때만 GitHub Releases를 확인합니다.");
+            versionTitle.VerticalAlignment = VerticalAlignment.Center;
+            versionTitle.Margin = new Thickness(0, 0, 12, 0);
+            topRow.Children.Add(versionTitle);
+
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            checkUpdateButton = new Button
+            {
+                Content = "업데이트 확인",
+                Padding = new Thickness(12, 4, 12, 4),
+                MinWidth = 0,
+                MinHeight = 30
+            };
+            AutomationProperties.SetAutomationId(checkUpdateButton, "CheckUpdate");
+            checkUpdateButton.Click += OnCheckUpdate;
+            buttons.Children.Add(checkUpdateButton);
+
+            installUpdateButton = new Button
+            {
+                Content = "지금 업데이트",
+                Style = ModernTheme.Style("AccentButton"),
+                Padding = new Thickness(12, 4, 12, 4),
+                MinWidth = 0,
+                MinHeight = 30,
+                Margin = new Thickness(6, 0, 0, 0),
+                Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(installUpdateButton, "InstallUpdate");
+            installUpdateButton.Click += OnInstallUpdate;
+            buttons.Children.Add(installUpdateButton);
+
+            var releasesButton = new Button
+            {
+                Content = "릴리즈 페이지",
+                Padding = new Thickness(10, 4, 10, 4),
+                MinWidth = 0,
+                MinHeight = 30,
+                Margin = new Thickness(6, 0, 0, 0)
+            };
+            AutomationProperties.SetAutomationId(releasesButton, "OpenReleases");
+            releasesButton.Click += OnOpenReleases;
+            buttons.Children.Add(releasesButton);
+
+            Grid.SetColumn(buttons, 1);
+            topRow.Children.Add(buttons);
+            updateCardBody.Children.Add(topRow);
+
+            updateStatus = new TextBlock
+            {
+                Foreground = ModernTheme.Brush("Bae.TextMuted"),
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 10, 0, 0),
+                Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(updateStatus, "UpdateStatus");
+            updateCardBody.Children.Add(updateStatus);
+
+            updateProgress = new ProgressBar
+            {
+                Minimum = 0,
+                Maximum = 100,
+                Value = 0,
+                Margin = new Thickness(0, 8, 0, 0),
+                Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(updateProgress, "UpdateProgress");
+            updateCardBody.Children.Add(updateProgress);
+
+            panel.Children.Add(Card(updateCardBody, new Thickness(16, 14, 14, 14)));
+
+            panel.Children.Add(Label("앱 정보", 18));
+            var exePath = UpdateService.GetCurrentExePath();
+            var exeDir = Path.GetDirectoryName(exePath) ?? AppContext.BaseDirectory;
+            var dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Wallpaper");
+            var repoUrl = "https://github.com/" + UpdateService.RepoOwner + "/" + UpdateService.RepoName;
+
+            var infoRows = new StackPanel();
+            infoRows.Children.Add(Row("실행 파일", exePath, true,
+                InfoActionButton("폴더 열기", "OpenExeFolder", () => OpenExternal("explorer.exe", "\"" + exeDir + "\""))));
+            infoRows.Children.Add(Divider());
+            infoRows.Children.Add(Row("데이터 폴더", dataDir, true,
+                InfoActionButton("폴더 열기", "OpenDataFolder", () => { Directory.CreateDirectory(dataDir); OpenExternal("explorer.exe", "\"" + dataDir + "\""); })));
+            infoRows.Children.Add(Divider());
+            infoRows.Children.Add(Row("GitHub 저장소", repoUrl, true,
+                InfoActionButton("열기", "OpenRepository", () => OpenExternal(repoUrl, null))));
+            panel.Children.Add(Card(infoRows));
+            return panel;
+        }
+
+        private Button InfoActionButton(string text, string id, Action action)
+        {
+            var button = new Button { Content = text, Padding = new Thickness(12, 4, 12, 4), MinWidth = 0, MinHeight = 28, Margin = new Thickness(6, 0, 0, 0) };
+            AutomationProperties.SetAutomationId(button, id);
+            button.Click += delegate
+            {
+                try { action(); }
+                catch (Exception error) { ShowStatus("열지 못했습니다. " + error.Message, "Bae.Danger"); }
+            };
+            return button;
+        }
+
+        private static void OpenExternal(string target, string arguments)
+        {
+            var info = String.IsNullOrEmpty(arguments)
+                ? new ProcessStartInfo(target) { UseShellExecute = true }
+                : new ProcessStartInfo(target, arguments) { UseShellExecute = true };
+            Process.Start(info);
+        }
+
+        private CancellationToken ResetUpdateCancellation()
+        {
+            CancelUpdateOperation();
+            updateCts = new CancellationTokenSource();
+            return updateCts.Token;
+        }
+
+        private void CancelUpdateOperation()
+        {
+            if (updateCts == null) return;
+            try { updateCts.Cancel(); } catch (ObjectDisposedException) { }
+            updateCts.Dispose();
+            updateCts = null;
+        }
+
+        private async void OnCheckUpdate(object sender, RoutedEventArgs e)
+        {
+            if (updating) return;
+            checkUpdateButton.IsEnabled = false;
+            installUpdateButton.Visibility = Visibility.Collapsed;
+            updateProgress.Visibility = Visibility.Collapsed;
+            updateStatus.Visibility = Visibility.Visible;
+            updateStatus.Foreground = ModernTheme.Brush("Bae.TextMuted");
+            updateStatus.Text = "최신 버전 확인 중...";
+
+            var ct = ResetUpdateCancellation();
+            try
+            {
+                var result = await UpdateService.CheckForUpdateAsync(UpdateService.GetCurrentExePath(), ct);
+                if (ct.IsCancellationRequested) return;
+                ApplyUpdateCheckResult(result);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception error)
+            {
+                if (ct.IsCancellationRequested) return;
+                updateStatus.Foreground = ModernTheme.Brush("Bae.Danger");
+                updateStatus.Text = "업데이트 확인 실패: " + error.Message;
+            }
+            finally
+            {
+                if (!updating && checkUpdateButton != null) checkUpdateButton.IsEnabled = true;
+            }
+        }
+
+        internal void ApplyUpdateCheckResult(UpdateCheckResult result)
+        {
+            latestRelease = result;
+            updateProgress.Visibility = Visibility.Collapsed;
+            updateStatus.Visibility = Visibility.Visible;
+            if (result.IsUpdateAvailable)
+            {
+                updateStatus.Foreground = ModernTheme.Brush("Bae.Accent");
+                updateStatus.Text = "새 버전 " + result.LatestTag + "이 있습니다! (현재 " + result.CurrentVersionLabel + ")";
+                installUpdateButton.Visibility = !String.IsNullOrEmpty(result.ExeDownloadUrl) ? Visibility.Visible : Visibility.Collapsed;
+                installUpdateButton.IsEnabled = true;
+            }
+            else if (result.Status == UpdateStatus.LocalBuildAhead)
+            {
+                updateStatus.Foreground = ModernTheme.Brush("Bae.Success");
+                updateStatus.Text = "현재 로컬 빌드(" + result.CurrentVersionLabel + ")가 최신 릴리즈(" + result.LatestTag + ")보다 최신입니다.";
+                installUpdateButton.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                updateStatus.Foreground = ModernTheme.Brush("Bae.Success");
+                updateStatus.Text = "현재 최신 버전입니다. (" + result.LatestTag + ")";
+                installUpdateButton.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private async void OnInstallUpdate(object sender, RoutedEventArgs e)
+        {
+            if (latestRelease == null || updating) return;
+            var exePath = UpdateService.GetCurrentExePath();
+            if (!UpdateService.CanWriteBesideExecutable(exePath))
+            {
+                MessageBox.Show(this,
+                    "현재 실행 폴더에 쓰기 권한이 없어 자동 교체할 수 없습니다. GitHub 릴리즈 페이지를 열어드립니다.",
+                    "Wallpaper", MessageBoxButton.OK, MessageBoxImage.Information);
+                try { OpenExternal(latestRelease.ReleasePageUrl ?? UpdateService.ReleasesWebUrl, null); }
+                catch (Exception error) { ShowStatus("릴리즈 페이지를 열지 못했습니다. " + error.Message, "Bae.Danger"); }
+                return;
+            }
+
+            updating = true;
+            checkUpdateButton.IsEnabled = false;
+            installUpdateButton.IsEnabled = false;
+            updateProgress.Value = 0;
+            updateProgress.Visibility = Visibility.Visible;
+            updateStatus.Visibility = Visibility.Visible;
+            updateStatus.Foreground = ModernTheme.Brush("Bae.TextMuted");
+            updateStatus.Text = "업데이트 다운로드 및 무결성(SHA-256) 검증 중...";
+
+            var ct = ResetUpdateCancellation();
+            try
+            {
+                var progress = new Progress<double>(pct => updateProgress.Value = pct);
+                var staged = await UpdateService.DownloadAndVerifyUpdateAsync(latestRelease, exePath, progress, ct);
+                if (ct.IsCancellationRequested) return;
+                SceneLibrary.LogError("업데이트 적용 시작: " + latestRelease.LatestTag + " → " + exePath);
+                UpdateService.LaunchSelfReplaceScript(exePath, staged);
+                host.RequestShutdown();
+            }
+            catch (OperationCanceledException)
+            {
+                updating = false;
+                updateProgress.Visibility = Visibility.Collapsed;
+                checkUpdateButton.IsEnabled = true;
+                installUpdateButton.IsEnabled = true;
+            }
+            catch (Exception error)
+            {
+                updating = false;
+                updateProgress.Visibility = Visibility.Collapsed;
+                updateStatus.Foreground = ModernTheme.Brush("Bae.Danger");
+                updateStatus.Text = "업데이트 실패: " + error.Message;
+                checkUpdateButton.IsEnabled = true;
+                installUpdateButton.IsEnabled = true;
+            }
+        }
+
+        private void OnOpenReleases(object sender, RoutedEventArgs e)
+        {
+            var url = latestRelease != null && !String.IsNullOrEmpty(latestRelease.ReleasePageUrl)
+                ? latestRelease.ReleasePageUrl
+                : UpdateService.ReleasesWebUrl;
+            try { OpenExternal(url, null); }
+            catch (Exception error) { ShowStatus("릴리즈 페이지를 열지 못했습니다. " + error.Message, "Bae.Danger"); }
         }
 
         // ---- 목록 새로 고침 ----
