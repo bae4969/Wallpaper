@@ -54,7 +54,7 @@ namespace Wallpaper
         // 장면 미리보기 그림(파일 수정 시각이 같으면 다시 그리지 않는다)
         private static readonly Dictionary<string, KeyValuePair<DateTime, BitmapSource>> thumbnails = new Dictionary<string, KeyValuePair<DateTime, BitmapSource>>();
         private static readonly object renderGate = new object();
-        private const int ThumbHeight = 44;
+        private const int ThumbHeight = 38;
 
         private readonly UserPreferences preferences;
         private readonly ISettingsHost host;
@@ -384,20 +384,22 @@ namespace Wallpaper
                 string detail = file.Definition == null ? "오류: " + file.Error
                     : SubText(file.Definition) + " · 레이어 " + file.Definition.Layers.Length + (file.Definition.HasSub ? "/" + file.Definition.SubLayers.Length : "") + "개"
                       + (users.Count > 0 ? " · 사용 중" : "");
-                var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
                 if (file.Definition != null)
                 {
-                    buttons.Children.Add(SmallButton("이름", "RenameScene_" + id, () => Rename(file.Definition)));
-                    buttons.Children.Add(SmallButton("복제", "DuplicateScene_" + id, () => SceneLibrary.DuplicateScene(id)));
+                    buttons.Children.Add(CompactButton("이름", "RenameScene_" + id, () => Rename(file.Definition)));
+                    buttons.Children.Add(CompactButton("복제", "DuplicateScene_" + id, () => SceneLibrary.DuplicateScene(id)));
                 }
-                buttons.Children.Add(SmallButton("편집", "EditScene_" + id, () => OpenFile(id)));
-                buttons.Children.Add(SmallButton("삭제", "DeleteScene_" + id, () => Delete(id, file.Definition != null ? file.Definition.Name : id, users)));
+                buttons.Children.Add(CompactButton("편집", "EditScene_" + id, () => OpenFile(id)));
+                buttons.Children.Add(CompactButton("삭제", "DeleteScene_" + id, () => Delete(id, file.Definition != null ? file.Definition.Name : id, users)));
                 // 미리보기: 메인 | 서브(실제 모니터 비율·배치로 그린다)
-                var thumb = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+                var thumb = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
                 var layout = PreviewLayout();
                 double mainScale = ThumbHeight / (double)layout.Main.Height, subScale = ThumbHeight / (double)layout.Sub.Height;
-                var mainThumb = ThumbBox((int)Math.Round(layout.Main.Width * mainScale), ThumbHeight);
-                var subThumb = ThumbBox((int)Math.Round(layout.Sub.Width * subScale), ThumbHeight);
+                int mainW = Math.Min(96, Math.Max(48, (int)Math.Round(layout.Main.Width * mainScale)));
+                int subW = Math.Min(68, Math.Max(40, (int)Math.Round(layout.Sub.Width * subScale)));
+                var mainThumb = ThumbBox(mainW, ThumbHeight);
+                var subThumb = ThumbBox(subW, ThumbHeight);
                 subThumb.Margin = new Thickness(4, 0, 0, 0);
                 thumb.Children.Add(mainThumb);
                 thumb.Children.Add(subThumb);
@@ -406,26 +408,21 @@ namespace Wallpaper
                     LoadThumbnail(file.Definition, mainThumb, version, false, null);
                     LoadThumbnail(file.Definition, subThumb, version, true, SceneView.For(file.Definition.SubMode, layout.Main, layout.Sub).Scaled(subScale));
                 }
-                // 한 장면 = [손잡이 | [미리보기 · 이름·설명 / 버튼 줄]]
-                var row = Row(file.Definition != null ? file.Definition.Name : id + ".json", detail, file.Definition != null, new StackPanel());
-                row.ColumnDefinitions.Insert(0, new ColumnDefinition { Width = GridLength.Auto });
-                foreach (UIElement child in row.Children) Grid.SetColumn(child, Grid.GetColumn(child) + 1);
-                row.Children.Add(thumb);
-                row.Margin = new Thickness(0, 9, 0, 4);
-                if (file.Definition == null) ((TextBlock)((StackPanel)row.Children[0]).Children[1]).Foreground = ModernTheme.Brush("Bae.Danger");
-                buttons.HorizontalAlignment = HorizontalAlignment.Right;
-                buttons.Margin = new Thickness(0, 0, 0, 9);
-                var body = new StackPanel();
-                body.Children.Add(row);
-                body.Children.Add(buttons);
-                var item = new Grid();
-                item.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                item.ColumnDefinitions.Add(new ColumnDefinition());
+                // 한 장면 = [손잡이 | 미리보기 | 이름·설명 | 이름·복제·편집·삭제] 단일 행
+                var item = Row(file.Definition != null ? file.Definition.Name : id + ".json", detail, file.Definition != null, buttons);
+                var detailText = (TextBlock)((StackPanel)item.Children[0]).Children[1];
+                detailText.TextWrapping = TextWrapping.NoWrap;
+                detailText.TextTrimming = TextTrimming.CharacterEllipsis;
+                detailText.ToolTip = detail;
+                if (file.Definition == null) detailText.Foreground = ModernTheme.Brush("Bae.Danger");
+                item.ColumnDefinitions.Insert(0, new ColumnDefinition { Width = GridLength.Auto });
+                item.ColumnDefinitions.Insert(0, new ColumnDefinition { Width = GridLength.Auto });
+                foreach (UIElement child in item.Children) Grid.SetColumn(child, Grid.GetColumn(child) + 2);
                 var handle = sceneDrag.CreateHandle(id, item);
                 Grid.SetColumn(handle, 0);
-                Grid.SetColumn(body, 1);
+                Grid.SetColumn(thumb, 1);
                 item.Children.Add(handle);
-                item.Children.Add(body);
+                item.Children.Add(thumb);
                 sceneRows.Children.Add(item);
             }
             if (!String.IsNullOrEmpty(focusId)) sceneDrag.FocusHandle(focusId);
@@ -931,6 +928,14 @@ namespace Wallpaper
         private Button SmallButton(string text, string id, Action action)
         {
             var button = new Button { Content = text, Padding = new Thickness(12, 4, 12, 4), MinWidth = 0, MinHeight = 28, Margin = new Thickness(6, 0, 0, 0) };
+            AutomationProperties.SetAutomationId(button, id);
+            button.Click += delegate { Run(action); };
+            return button;
+        }
+
+        private Button CompactButton(string text, string id, Action action)
+        {
+            var button = new Button { Content = text, Padding = new Thickness(9, 4, 9, 4), MinWidth = 0, MinHeight = 28, Margin = new Thickness(4, 0, 0, 0) };
             AutomationProperties.SetAutomationId(button, id);
             button.Click += delegate { Run(action); };
             return button;
