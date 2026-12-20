@@ -61,6 +61,8 @@ namespace Wallpaper
         // 하드웨어 수집은 위젯마다 하나(그 위젯을 놓은 모든 화면이 함께 쓴다)와 마지막 값
         private readonly Dictionary<string, HardwareFeed> feeds = new Dictionary<string, HardwareFeed>();
         private readonly Dictionary<string, HardwareSnapshot> snapshots = new Dictionary<string, HardwareSnapshot>();
+        // 스크립트 위젯의 메모리 전용 실시간 데이터(preferences.xml 에 저장하지 않음)
+        private readonly WidgetLiveDataStore liveData = new WidgetLiveDataStore();
         // 마지막으로 맞춘 화면 구성(Monitors.Describe)
         private string topology;
         private bool misplacedLogged;
@@ -327,6 +329,7 @@ namespace Wallpaper
             }
             UpdateFeeds();
             UpdateMemoInput();
+            liveData.Prune(id => preferences.Widget(id) != null);
             if (dirty)
             {
                 dirty = false;
@@ -367,6 +370,7 @@ namespace Wallpaper
                     runtime.Script = WidgetScript.Load(widget.Type);
                     runtime.Data = new Scripting.WidgetData();
                     runtime.Data.SetParams(runtime.Script.Parameters, widget.Options);
+                    runtime.Data.SetData(runtime.Script.DataFields, liveData.Get(widget.Id));
                     runtime.Data.Update(now, LocalMetrics.Latest);
                     view = runtime.Script.Build(runtime.Data);
                 }
@@ -580,6 +584,7 @@ namespace Wallpaper
             var widget = preferences.Widget(id);
             if (widget == null) return;
             preferences.Widgets.Remove(widget);
+            liveData.Remove(id);
             SavePreferences();
             SyncWidgets();
         }

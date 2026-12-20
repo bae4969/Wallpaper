@@ -83,7 +83,7 @@ GPU 3D 엔진 사용률(2026-10-13 측정, 메인 3440×1440 + 서브 1920×1200
 
 ## 로컬 MCP 연결
 
-앱이 실행되는 동안 로컬 AI 도구에서 배경 장면을 제작·미리보기·적용하고 위젯을 구성할 수 있습니다. 앱 안의 MCP 서버 하나에 연결하며, 기존 메모·PC 조회를 포함해 17개 도구를 제공합니다.
+앱이 실행되는 동안 로컬 AI 도구에서 배경 장면을 제작·미리보기·적용하고 위젯을 구성할 수 있습니다. 앱 안의 MCP 서버 하나에 연결하며, 기존 메모·PC 조회와 메모리 전용 실시간 갱신을 포함해 18개 도구를 제공합니다.
 
 | 도구 | 입력 | 동작 |
 | --- | --- | --- |
@@ -102,6 +102,7 @@ GPU 3D 엔진 사용률(2026-10-13 측정, 메인 3440×1440 + 서브 1920×1200
 | `widget_read` | `widgetId` | `state`(설정 값·모니터별 배치), `revision`, `parameters` 조회. 메모 본문 포함, SSH 연결 정보 제외 |
 | `widget_create` | `kind`, `type`·`options`(선택) | 공용 목록에 위젯 생성. `kind`는 clock/calendar/hardware/script. script는 설치된 `type`, hardware는 로컬 PC. 화면 표시는 별도 배치 요청 |
 | `widget_update` | `widgetId`, `expectedRevision`, `options` | 지정한 설정 값만 수정·저장·화면 반영. 다른 값 유지 |
+| `widget_data` | `widgetId`, `values` | 스크립트 위젯의 실시간 데이터(`widget.json`의 `data`)를 메모리에만 갱신하고 해당 위젯만 다시 그림. `preferences.xml` 미저장, `revision` 무관, 편집 중에도 수락, 미전달 항목 유지 |
 | `widget_remove` | `widgetId`, `expectedRevision` | 공용 목록과 모든 모니터에서 위젯 삭제. 메모 본문도 삭제되며 위젯 종류 파일은 유지 |
 | `widget_place` | `widgetId`, `expectedRevision`, `monitorId`, `enabled`, 위치·크기(선택) | 모니터별 표시·위치·배율·메모 크기 변경. 숨겨도 마지막 위치·크기 보존 |
 

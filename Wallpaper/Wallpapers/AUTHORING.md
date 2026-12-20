@@ -209,9 +209,9 @@ float4 PS(V i) : SV_Target
 위젯은 바탕화면 위(움직이는 배경 위에도)에 놓이는 작은 화면이다. `widgets\<id>\` 폴더에 두 파일을 두면 설정 창 **위젯** 탭의 **위젯 추가 ▾** 메뉴에 나타나며, 여기서 공용 목록에 추가한다. 화면에 놓기는 해당 화면의 **레이아웃 편집 → 위젯 ▾**에서 한다. **위젯** 탭의 **설정** 버튼으로 값을 바꾸며(설정 창은 `params`로 자동 생성), 이동·크기 조절·그림자는 다른 위젯과 같다. 앱이 실행 중이면 파일을 저장할 때 바로 다시 만든다.
 
 ```
-Wallpaper.exe --list                                   위젯 목록과 params
+Wallpaper.exe --list                                   위젯 목록과 params·data
 Wallpaper.exe --validate                               위젯 XAML도 실제로 만들어 검사
-Wallpaper.exe --render-widget memo out.png --option "text=안녕" --option size=60
+Wallpaper.exe --render-widget memo out.png --option "text=안녕" --option size=60 [--data 이름=값]...
                                                        위젯 한 장을 PNG로 저장(하드웨어 값은 실제 측정)
 ```
 
@@ -231,11 +231,16 @@ Wallpaper.exe --render-widget memo out.png --option "text=안녕" --option size=
     "bold":  { "type": "bool",   "label": "굵게", "default": true, "description": "ⓘ 툴팁으로 보이는 설명" },
     "align": { "type": "choice", "label": "정렬", "default": "가운데",
                "choices": { "왼쪽": "Left", "가운데": "Center", "오른쪽": "Right" } }
+  },
+  "data": {                        // 선택: 외부 프로그램이 MCP widget_data 로 넣는 메모리 전용 실시간 값(설정 창 미노출·미저장)
+    "down":     { "type": "text", "default": "–" },
+    "downLine": { "type": "text", "default": "0,40 280,40" }
   }
 }
 ```
 
 - `type`: `bool`(체크박스) · `choice`(콤보박스, `choices`는 `{ "보이는 이름": "XAML에 넘길 값" }` 또는 이름 배열) · `color`(`#RRGGBB`/`#AARRGGBB`) · `number`(`min`·`max`) · `text`
+- `data`: `params`와 같은 형식(`type`·`default` 등)으로 선언하지만 설정 창에 나타나지 않고 `preferences.xml`에도 저장되지 않는다. 앱이 실행되는 동안 MCP `widget_data`로 값을 갱신하면 해당 위젯만 다시 그리며, 앱을 다시 켜면 `default`로 시작한다. 외부 푸시로만 갱신하는 위젯은 `interval`을 크게(예: `3600`) 두면 불필요한 주기 재렌더를 줄일 수 있다.
 - `text`에 `"multiline": true`를 지정하면 설정 창에 Enter 줄바꿈·자동 줄바꿈·세로 스크롤을 지원하는 입력 칸이 생긴다. 기본 `memo` 위젯은 바탕화면에서 더블클릭해 같은 자리에서 편집할 수도 있다(다른 스크립트 위젯에는 직접 편집을 적용하지 않음).
 - XAML에는 형식에 맞는 값으로 들어간다: bool → `true/false`, number → 실수, color → `SolidColorBrush`(색 값 자체는 `ParamColors[이름]`), choice → 고른 항목의 값, text → 문자열.
 
@@ -257,6 +262,7 @@ Wallpaper.exe --render-widget memo out.png --option "text=안녕" --option size=
 |------|------|
 | `Now` | 현재 시각(DateTime) |
 | `Params[이름]` / `ParamColors[이름]` | 설정 값 / 색 설정의 Color |
+| `Data[이름]` / `DataColors[이름]` | 메모리 전용 실시간 값(`widget.json`의 `data`, MCP `widget_data`로 갱신) / 색의 Color |
 | `Cpu`, `CpuRatio` | CPU 사용률 %(0~100), 비율(0~1) — `metrics: true` 필요 |
 | `Ram`, `RamRatio`, `RamUsedGB`, `RamTotalGB` | 메모리 |
 | `Download`, `Upload`, `DownloadText`, `UploadText` | 네트워크 바이트/초, "1.2 MB/s" |
