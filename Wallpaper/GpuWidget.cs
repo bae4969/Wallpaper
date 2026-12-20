@@ -300,7 +300,8 @@ namespace Wallpaper
             return panel;
         }
 
-        // 1열 97px(CPU/RAM) · 2열 왼쪽 고정(GPU/VRAM, 라벨 44px): GPU 개수나 자릿수가 달라도 위치가 흔들리지 않는다.
+        // 1열 97px(CPU/RAM) · 2열 왼쪽 고정(GPU/VRAM, 라벨 42px): GPU 개수(1~4+)나 자릿수가 달라도 열 위치가 완전 일치한다.
+        // 각 GPU 숫자는 자기 색 막대 바로 오른쪽(3px)에 왼쪽 정렬해 막대와 숫자 짝이 어긋나지 않게 한다.
         private static Grid PercentLegend(bool showPrimary, string primaryLabel, double? primaryValue, string primaryId,
             bool showGpu, string gpuLabel, double?[] gpuValues, string[] gpuIds)
         {
@@ -320,42 +321,35 @@ namespace Wallpaper
                 row.Children.Add(left);
             }
 
-            if (showGpu && gpuValues.Length == 1)
-            {
-                var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                right.Children.Add(HorizontalPill(GpuColors[0]));
-                var name = Text(gpuLabel, 14, FontWeights.Normal, 0.7);
-                name.Width = 44;
-                right.Children.Add(name);
-                var val = ValueText(FormatPercent(gpuValues[0]), 14, 38, gpuIds[0]);
-                right.Children.Add(val);
-                Grid.SetColumn(right, showPrimary ? 1 : 0);
-                row.Children.Add(right);
-            }
-            else if (showGpu && gpuValues.Length >= 2)
+            if (showGpu && gpuValues.Length >= 1)
             {
                 var gpuStrip = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 var gpuTitle = Text(gpuLabel, 14, FontWeights.Normal, 0.7);
-                gpuTitle.Width = 44;
+                gpuTitle.Width = 45;
                 gpuStrip.Children.Add(gpuTitle);
                 for (int i = 0; i < gpuValues.Length; i++)
                 {
+                    bool last = i == gpuValues.Length - 1;
                     var slot = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                     slot.Children.Add(new Rectangle
                     {
-                        Width = 3, Height = 11, Fill = GpuColor(i),
+                        Width = 3, Height = 11, RadiusX = 1, RadiusY = 1, Fill = GpuColor(i),
                         VerticalAlignment = VerticalAlignment.Center,
-                        Margin = new Thickness(0, 1, 1, 0)
+                        Margin = new Thickness(0, 1, 3, 0)
                     });
-                    string text = gpuValues[i].HasValue ? gpuValues[i].Value.ToString("0", CultureInfo.InvariantCulture) : "—";
-                    var num = ValueText(text, 13, 23, gpuIds[i]);
-                    num.Margin = new Thickness(0, 0, 5, 0);
+                    string raw = gpuValues[i].HasValue ? gpuValues[i].Value.ToString("0", CultureInfo.InvariantCulture) : "—";
+                    string display = last && gpuValues[i].HasValue ? raw + "%" : raw;
+                    var num = Text(display, 13.5, FontWeights.SemiBold);
+                    num.TextAlignment = TextAlignment.Left;
+                    if (!last) { num.Width = 23; num.Margin = new Thickness(0, 0, 4, 0); }
+                    if (!String.IsNullOrEmpty(gpuIds[i]))
+                    {
+                        AutomationProperties.SetAutomationId(num, gpuIds[i]);
+                        AutomationProperties.SetName(num, gpuValues[i].HasValue ? raw + "%" : "—");
+                    }
                     slot.Children.Add(num);
                     gpuStrip.Children.Add(slot);
                 }
-                var unit = Text("%", 14, FontWeights.Normal);
-                unit.Margin = new Thickness(-3, 0, 0, 0);
-                gpuStrip.Children.Add(unit);
 
                 var fit = new Viewbox
                 {
@@ -371,11 +365,11 @@ namespace Wallpaper
             return row;
         }
 
-        // 네트워크: 2등분 열마다 숫자(33px 우측 정렬)와 단위(40px 고정 폭)를 분리해 갱신 시 단위가 좌우로 흔들리지 않는다.
+        // 네트워크: 1열 142px(GPU0 막대 시작선과 일치) · 2열 나머지로 맞춰 3개 행의 세로 기준선을 통일한다.
         private static Grid NetworkLegend(double? downloadBytes, double? uploadBytes)
         {
             var row = new Grid();
-            row.ColumnDefinitions.Add(new ColumnDefinition());
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(142) });
             row.ColumnDefinitions.Add(new ColumnDefinition());
             row.Children.Add(NetworkItem(PrimaryBlue, "↓", downloadBytes, "NetworkDownload"));
             var up = NetworkItem(GpuColors[0], "↑", uploadBytes, "NetworkUpload");
