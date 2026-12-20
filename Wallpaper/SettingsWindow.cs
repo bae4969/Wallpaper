@@ -27,8 +27,10 @@ namespace Wallpaper
         void AddWidget(string kind, string type);  // kind: clock | calendar | hardware(설정 창을 연다) | script. 목록에만 넣는다
         void EditWidget(string id);
         void RemoveWidget(string id);
+        void ReorderWidgets(IList<string> ids);
         IList<string> SceneUsers(string scene);   // 그 장면을 배경으로 쓰는 디스플레이 이름
         void DeleteScene(string scene);           // 쓰던 화면은 Windows 배경화면으로 돌린다
+        void ReorderScenes(IList<string> ids);
         void ApplyPerformance();
         void RequestShutdown();
     }
@@ -64,6 +66,10 @@ namespace Wallpaper
         private IList<SceneDefinition> scenes = new List<SceneDefinition>();
         private readonly StackPanel widgetRows = new StackPanel();
         private readonly StackPanel sceneRows = new StackPanel();
+        private readonly Canvas dragOverlay = new Canvas { IsHitTestVisible = false };
+        private readonly GripDrag widgetDrag;
+        private readonly GripDrag sceneDrag;
+        private bool pendingRefresh;
         private Button checkUpdateButton;
         private Button installUpdateButton;
         private TextBlock updateStatus;
@@ -129,9 +135,36 @@ namespace Wallpaper
             footer.Children.Add(close);
             Grid.SetRow(footer, 3);
             layout.Children.Add(footer);
-            Content = layout;
+
+            Panel.SetZIndex(dragOverlay, 60);
+            var root = new Grid();
+            root.Children.Add(layout);
+            root.Children.Add(dragOverlay);
+            Content = root;
+
+            widgetDrag = new GripDrag(this, dragOverlay, widgetRows,
+                (ids, focusId) => RefreshWidgets(ids, focusId),
+                ids => { host.ReorderWidgets(ids); ShowStatus("위젯 순서를 저장했습니다.", "Bae.Success"); },
+                error => ShowStatus("위젯 순서를 저장하지 못했습니다. " + error.Message, "Bae.Danger"),
+                OnDragStateChanged);
+            sceneDrag = new GripDrag(this, dragOverlay, sceneRows,
+                (ids, focusId) => RefreshScenes(ids, focusId),
+                ids => { host.ReorderScenes(ids); RefreshSceneChoice(); ShowStatus("장면 순서를 저장했습니다.", "Bae.Success"); },
+                error => ShowStatus("장면 순서를 저장하지 못했습니다. " + error.Message, "Bae.Danger"),
+                OnDragStateChanged);
+            tabs.SelectionChanged += delegate { widgetDrag.Cancel(); sceneDrag.Cancel(); };
+
             Closed += delegate { CancelUpdateOperation(); };
             RefreshDisplays();
+        }
+
+        private void OnDragStateChanged(bool active)
+        {
+            if (!active && pendingRefresh)
+            {
+                pendingRefresh = false;
+                RefreshDisplays();
+            }
         }
 
         private static TabItem Tab(string header, string id, FrameworkElement content)
@@ -139,7 +172,13 @@ namespace Wallpaper
             var tab = new TabItem
             {
                 Header = header,
-                Content = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }
+                Content = new ScrollViewer
+                {
+                    Content = content,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    PanningMode = PanningMode.VerticalOnly
+                }
             };
             AutomationProperties.SetAutomationId(tab, "Tab_" + id);
             return tab;
@@ -227,10 +266,18 @@ namespace Wallpaper
             return panel;
         }
 
-        private void RefreshWidgets()
+        private void RefreshWidgets(IList<string> overrideOrder = null, string focusId = null)
         {
+            widgetDrag.Clear();
             widgetRows.Children.Clear();
             var widgets = host.Widgets().ToList();
+            if (overrideOrder != null && overrideOrder.Count > 0)
+            {
+                var rank = new Dictionary<string, int>();
+                for (int i = 0; i < overrideOrder.Count; i++) rank[overrideOrder[i]] = i;
+                widgets = widgets.Select((w, idx) => new { w, idx, order = rank.TryGetValue(w.Id, out var r) ? r : Int32.MaxValue })
+                    .OrderBy(x => x.order).ThenBy(x => x.idx).Select(x => x.w).ToList();
+            }
             if (widgets.Count == 0)
                 widgetRows.Children.Add(new TextBlock { Text = "위젯이 없습니다. 위젯 추가 ▾로 놓아 보세요.", Style = ModernTheme.Style("Bae.Text.Subtitle"), Margin = new Thickness(0, 12, 0, 12) });
             foreach (var widget in widgets)
@@ -241,8 +288,15 @@ namespace Wallpaper
                 buttons.Children.Add(SmallButton("설정", "WidgetOptions_" + entry.Id, () => host.EditWidget(entry.Id)));
                 buttons.Children.Add(SmallButton("제거", "RemoveWidget_" + entry.Id, () => host.RemoveWidget(entry.Id)));
                 var kind = entry.Kind == "clock" || entry.Kind == "calendar" ? "기본 위젯" : entry.Kind == "hardware" ? "하드웨어 상태" : "스크립트 위젯";
-                widgetRows.Children.Add(Row(entry.Name, kind, true, buttons));
+                var row = Row(entry.Name, kind, true, buttons);
+                row.ColumnDefinitions.Insert(0, new ColumnDefinition { Width = GridLength.Auto });
+                foreach (UIElement child in row.Children) Grid.SetColumn(child, Grid.GetColumn(child) + 1);
+                var handle = widgetDrag.CreateHandle(entry.Id, row);
+                Grid.SetColumn(handle, 0);
+                row.Children.Add(handle);
+                widgetRows.Children.Add(row);
             }
+            if (!String.IsNullOrEmpty(focusId)) widgetDrag.FocusHandle(focusId);
         }
 
         // 위젯 추가 메뉴: 시계·달력·하드웨어 상태(내 PC·SSH) + widgets 폴더의 스크립트 위젯. 목록에만 넣는다.
@@ -307,11 +361,19 @@ namespace Wallpaper
             return panel;
         }
 
-        private void RefreshScenes()
+        private void RefreshScenes(IList<string> overrideOrder = null, string focusId = null)
         {
+            sceneDrag.Clear();
             sceneRows.Children.Clear();
             int version = ++sceneVersion;
-            var files = SceneLibrary.SceneFiles();
+            var files = preferences.SortScenes(SceneLibrary.SceneFiles(), f => f.Id);
+            if (overrideOrder != null && overrideOrder.Count > 0)
+            {
+                var rank = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < overrideOrder.Count; i++) rank[overrideOrder[i]] = i;
+                files = files.Select((f, idx) => new { f, idx, order = rank.TryGetValue(f.Id, out var r) ? r : Int32.MaxValue })
+                    .OrderBy(x => x.order).ThenBy(x => x.idx).Select(x => x.f).ToList();
+            }
             if (files.Count == 0)
                 sceneRows.Children.Add(new TextBlock { Text = "장면이 없습니다. 새 장면으로 만들어 보세요.", Style = ModernTheme.Style("Bae.Text.Subtitle"), Margin = new Thickness(0, 12, 0, 12) });
             foreach (var file in files)
@@ -344,7 +406,7 @@ namespace Wallpaper
                     LoadThumbnail(file.Definition, mainThumb, version, false, null);
                     LoadThumbnail(file.Definition, subThumb, version, true, SceneView.For(file.Definition.SubMode, layout.Main, layout.Sub).Scaled(subScale));
                 }
-                // 한 장면 = [미리보기 | 이름·설명] 아래 줄에 버튼(미리보기가 두 장이라 한 줄에 다 넣으면 좁다)
+                // 한 장면 = [손잡이 | [미리보기 · 이름·설명 / 버튼 줄]]
                 var row = Row(file.Definition != null ? file.Definition.Name : id + ".json", detail, file.Definition != null, new StackPanel());
                 row.ColumnDefinitions.Insert(0, new ColumnDefinition { Width = GridLength.Auto });
                 foreach (UIElement child in row.Children) Grid.SetColumn(child, Grid.GetColumn(child) + 1);
@@ -353,11 +415,20 @@ namespace Wallpaper
                 if (file.Definition == null) ((TextBlock)((StackPanel)row.Children[0]).Children[1]).Foreground = ModernTheme.Brush("Bae.Danger");
                 buttons.HorizontalAlignment = HorizontalAlignment.Right;
                 buttons.Margin = new Thickness(0, 0, 0, 9);
-                var item = new StackPanel();
-                item.Children.Add(row);
-                item.Children.Add(buttons);
+                var body = new StackPanel();
+                body.Children.Add(row);
+                body.Children.Add(buttons);
+                var item = new Grid();
+                item.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                item.ColumnDefinitions.Add(new ColumnDefinition());
+                var handle = sceneDrag.CreateHandle(id, item);
+                Grid.SetColumn(handle, 0);
+                Grid.SetColumn(body, 1);
+                item.Children.Add(handle);
+                item.Children.Add(body);
                 sceneRows.Children.Add(item);
             }
+            if (!String.IsNullOrEmpty(focusId)) sceneDrag.FocusHandle(focusId);
         }
 
         private static string SubText(SceneDefinition scene)
@@ -758,8 +829,14 @@ namespace Wallpaper
         // ---- 목록 새로 고침 ----
 
         // 디스플레이·장면 목록을 다시 읽는다(편집 창을 닫거나 화면 구성·장면 파일이 바뀌면 호출). 고른 화면은 유지한다.
+        // 드래그 정렬 중에는 목록 재구성을 보류하고, 끌기가 끝난 뒤 1회 반영한다.
         public void RefreshDisplays()
         {
+            if ((widgetDrag != null && widgetDrag.IsDragging) || (sceneDrag != null && sceneDrag.IsDragging))
+            {
+                pendingRefresh = true;
+                return;
+            }
             displays = host.Displays().ToList();
             var main = MainEntry;
             var subs = SubEntries;
@@ -777,6 +854,15 @@ namespace Wallpaper
                 var target = subs[i].Device;
                 subRows.Children.Add(Row(subs[i].Name, Info(subs[i]), true, SmallButton("레이아웃 편집", "EditSubDisplay_" + i, () => host.OpenLayoutEditor(target))));
             }
+            loading = false;
+            RefreshSceneChoice();
+            RefreshWidgets();
+            RefreshScenes();
+        }
+
+        private void RefreshSceneChoice()
+        {
+            loading = true;
             scenes = host.Scenes();
             sceneChoice.Items.Clear();
             sceneChoice.Items.Add("Windows 배경화면");
@@ -786,8 +872,6 @@ namespace Wallpaper
             if (chosen < 0 && current.Length > 0) sceneChoice.Items.Add(current + " (파일 없음)");
             sceneChoice.SelectedIndex = chosen >= 0 ? chosen + 1 : current.Length > 0 ? sceneChoice.Items.Count - 1 : 0;
             loading = false;
-            RefreshWidgets();
-            RefreshScenes();
         }
 
         // 앱에 요청하고 결과를 보인 뒤 목록을 새로 고친다. 확인 창에서 취소하면 아무것도 하지 않는다.
