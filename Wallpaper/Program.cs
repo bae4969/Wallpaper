@@ -58,9 +58,10 @@ namespace Wallpaper
     {
         // 연결된 모니터마다 배경과 그 화면에 놓인 위젯 창. 키는 장치 이름. 위젯 목록 자체는 모든 화면 공용(preferences.Widgets).
         private readonly Dictionary<string, MonitorRuntime> monitors = new Dictionary<string, MonitorRuntime>();
-        // 하드웨어 수집은 위젯마다 하나(그 위젯을 놓은 모든 화면이 함께 쓴다)와 마지막 값
+        // 하드웨어 수집은 위젯마다 하나(그 위젯을 놓은 모든 화면이 함께 쓴다)와 마지막 값·추이 이력
         private readonly Dictionary<string, HardwareFeed> feeds = new Dictionary<string, HardwareFeed>();
         private readonly Dictionary<string, HardwareSnapshot> snapshots = new Dictionary<string, HardwareSnapshot>();
+        private readonly Dictionary<string, HardwareHistory> histories = new Dictionary<string, HardwareHistory>();
         // 스크립트 위젯의 메모리 전용 실시간 데이터(preferences.xml 에 저장하지 않음)
         private readonly WidgetLiveDataStore liveData = new WidgetLiveDataStore();
         // 마지막으로 맞춘 화면 구성(Monitors.Describe)
@@ -360,7 +361,12 @@ namespace Wallpaper
             {
                 runtime.Hardware = new HardwareView(widget.Hardware);
                 HardwareSnapshot last;
-                if (snapshots.TryGetValue(widget.Id, out last)) runtime.Hardware.Update(last);
+                if (snapshots.TryGetValue(widget.Id, out last))
+                {
+                    HardwareHistory history;
+                    histories.TryGetValue(widget.Id, out history);
+                    runtime.Hardware.Update(last, history);
+                }
                 view = runtime.Hardware;
             }
             else
@@ -440,6 +446,7 @@ namespace Wallpaper
             if (!feeds.TryGetValue(id, out feed)) return;
             feeds.Remove(id);
             snapshots.Remove(id);
+            histories.Remove(id);
             feed.Dispose();
         }
 
@@ -448,11 +455,19 @@ namespace Wallpaper
             HardwareFeed current;
             if (shuttingDown || !feeds.TryGetValue(id, out current) || current != feed) return;
             snapshots[id] = snapshot;
+            HardwareHistory history;
+            if (!histories.TryGetValue(id, out history))
+            {
+                var widget = preferences.Widget(id);
+                history = new HardwareHistory(widget != null && widget.Hardware != null ? widget.Hardware.IntervalSeconds : 2);
+                histories[id] = history;
+            }
+            history.Add(snapshot);
             foreach (var monitor in monitors.Values)
             {
                 WidgetRuntime runtime;
                 if (!monitor.Items.TryGetValue(id, out runtime) || runtime.Hardware == null) continue;
-                bool resized = runtime.Hardware.Update(snapshot);
+                bool resized = runtime.Hardware.Update(snapshot, history);
                 if (resized) PlaceWidget(monitor, runtime);
                 else runtime.Widget.Render();
                 if (resized && editorWindow != null && editing == monitor) editorWindow.SyncWidget(id);
