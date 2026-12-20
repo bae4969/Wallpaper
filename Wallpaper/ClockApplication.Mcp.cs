@@ -23,7 +23,7 @@ namespace Wallpaper
         {
             var context = new WidgetMcpContext(preferences, Dispatcher, () => preferences.Save(), ApplyMcpOptions,
                 id => memoEditingId == id || optionsEditingId == id, WidgetNames,
-                id => snapshots.GetValueOrDefault(id));
+                id => snapshots.GetValueOrDefault(id), ApplyMcpData);
             var desktop = new DesktopMcpContext(context, McpDisplays,
                 () => editorWindow != null || memoEditingId != null || optionsEditingId != null ||
                     (settingsWindow != null && !settingsWindow.IsEnabled),
@@ -85,6 +85,22 @@ namespace Wallpaper
                 SyncWidgets();
             }
             else ApplyOptions(widget);
+        }
+
+        // 실시간 데이터를 메모리에만 반영하고 해당 위젯만 다시 그린다(설정 저장·배경 재생성·타 위젯 재배치 없음).
+        private int ApplyMcpData(WidgetSettings widget, Dictionary<string, string> values)
+        {
+            var runtimes = monitors.Values
+                .Select(m => m.Items.TryGetValue(widget.Id, out var r) && r.Script != null ? r : null)
+                .Where(r => r != null).ToArray();
+            var fields = runtimes.Length > 0 ? runtimes[0].Script.DataFields : WidgetScript.Load(widget.Type).DataFields;
+            var merged = liveData.Merge(widget.Id, fields, values);
+            foreach (var runtime in runtimes)
+            {
+                runtime.Data.SetData(runtime.Script.DataFields, merged);
+                runtime.Widget.Render();
+            }
+            return runtimes.Length;
         }
     }
 }

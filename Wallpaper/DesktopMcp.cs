@@ -187,11 +187,15 @@ namespace Wallpaper
         });
         private static object ReadState(WidgetSettings widget, string runtimeError = null)
         {
-            object[] parameters;
+            object[] parameters, data = Array.Empty<object>();
             string parameterError = null;
-            try { parameters = Parameters(widget.Kind, widget.Type).Select(Parameter).ToArray(); }
+            try
+            {
+                parameters = Parameters(widget.Kind, widget.Type).Select(Parameter).ToArray();
+                if (widget.Kind == "script") data = WidgetScript.Load(widget.Type).DataFields.Select(Parameter).ToArray();
+            }
             catch (Exception error) { parameters = Array.Empty<object>(); parameterError = error.Message; }
-            return new { state = State(widget), revision = Revision(widget), parameters, parameterError, runtimeError };
+            return new { state = State(widget), revision = Revision(widget), parameters, data, parameterError, runtimeError };
         }
 
         private WidgetSettings Editable(string id, string revision)
@@ -210,20 +214,8 @@ namespace Wallpaper
             foreach (var pair in options)
             {
                 if (!definitions.TryGetValue(pair.Key, out var p)) throw new McpException("알 수 없는 설정: " + pair.Key);
-                var value = pair.Value;
-                if (value == null || value.Length > 65536) throw new McpException("설정 값은 최대 65536자 문자열입니다.");
-                try { System.Xml.XmlConvert.VerifyXmlChars(value); }
-                catch (System.Xml.XmlException) { throw new McpException("저장할 수 없는 문자가 있습니다: " + pair.Key); }
-                bool valid = true;
-                switch (p.Type)
-                {
-                    case "number": valid = Double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var n) && Double.IsFinite(n) && n >= p.Min && n <= p.Max; break;
-                    case "bool": valid = Boolean.TryParse(value, out _); break;
-                    case "choice": valid = p.Choices.Any(c => c.Key == value); break;
-                    case "color": valid = WidgetParameter.Brush(value) != null; break;
-                }
-                if (!valid) throw new McpException("설정 형식이나 범위를 확인해 주세요: " + pair.Key);
-                if (widget.Hardware != null && pair.Key == "intervalSeconds" && !Int32.TryParse(value, out _))
+                ValidateValue(p, pair.Value, true, "설정");
+                if (widget.Hardware != null && pair.Key == "intervalSeconds" && !Int32.TryParse(pair.Value, out _))
                     throw new McpException("갱신 간격은 1~60의 정수입니다.");
             }
             // XAML 생성까지 검사해 표시 불가능한 스크립트를 추가하지 않는다.
@@ -232,8 +224,44 @@ namespace Wallpaper
                 var values = new Dictionary<string, string>(widget.Options);
                 foreach (var pair in options) values[pair.Key] = pair.Value;
                 var script = WidgetScript.Load(widget.Type);
-                var data = new Scripting.WidgetData(); data.SetParams(script.Parameters, values); script.Build(data);
+                var data = new Scripting.WidgetData();
+                data.SetParams(script.Parameters, values);
+                data.SetData(script.DataFields, null);
+                script.Build(data);
             }
+        }
+
+        internal static void ValidateDataValues(IList<WidgetParameter> fields, Dictionary<string, string> values)
+        {
+            if (fields == null || fields.Count == 0)
+                throw new McpException("이 위젯은 widget.json에 data 항목이 선언되어 있지 않습니다.");
+            if (values == null || values.Count > 100)
+                throw new McpException("values 객체를 입력해 주세요(최대 100개).");
+            var definitions = fields.ToDictionary(p => p.Name);
+            foreach (var pair in values)
+            {
+                if (!definitions.TryGetValue(pair.Key, out var p)) throw new McpException("알 수 없는 데이터 항목: " + pair.Key);
+                ValidateValue(p, pair.Value, false, "데이터");
+            }
+        }
+
+        private static void ValidateValue(WidgetParameter p, string value, bool verifyXml, string label)
+        {
+            if (value == null || value.Length > 65536) throw new McpException(label + " 값은 최대 65536자 문자열입니다.");
+            if (verifyXml)
+            {
+                try { System.Xml.XmlConvert.VerifyXmlChars(value); }
+                catch (System.Xml.XmlException) { throw new McpException("저장할 수 없는 문자가 있습니다: " + p.Name); }
+            }
+            bool valid = true;
+            switch (p.Type)
+            {
+                case "number": valid = Double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var n) && Double.IsFinite(n) && n >= p.Min && n <= p.Max; break;
+                case "bool": valid = Boolean.TryParse(value, out _); break;
+                case "choice": valid = p.Choices.Any(c => c.Key == value); break;
+                case "color": valid = WidgetParameter.Brush(value) != null; break;
+            }
+            if (!valid) throw new McpException(label + " 형식이나 범위를 확인해 주세요: " + p.Name);
         }
 
         [McpServerTool(Name = "desktop_read", ReadOnly = true, OpenWorld = false)]
@@ -242,12 +270,12 @@ namespace Wallpaper
             Context.OnUi(() => WidgetMcpContext.Result(desktop.Status()), cancellationToken);
 
         [McpServerTool(Name = "widget_types", ReadOnly = true, OpenWorld = false)]
-        [Description("추가할 수 있는 위젯 종류와 설정 항목·기본값·범위를 조회합니다. script는 기존 설치된 위젯만, hardware는 로컬 PC로 생성합니다. choice 설정은 label을 전달합니다.")]
+        [Description("추가할 수 있는 위젯 종류와 설정 항목·실시간 데이터 항목·기본값·범위를 조회합니다. script는 기존 설치된 위젯만, hardware는 로컬 PC로 생성합니다. choice 설정은 label을 전달합니다.")]
         public Task<CallToolResult> Types(CancellationToken cancellationToken) => Context.OnUi(() =>
         {
             var errors = new List<string>();
-            var types = new[] { "clock", "calendar", "hardware" }.Select(k => new { kind = k, type = "", name = k, parameters = Parameters(k, "").Select(Parameter).ToArray() })
-                .Concat(WidgetScript.All(errors).Select(s => new { kind = "script", type = s.Id, name = s.Name, parameters = Parameters("script", s.Id).Select(Parameter).ToArray() })).ToArray();
+            var types = new[] { "clock", "calendar", "hardware" }.Select(k => new { kind = k, type = "", name = k, parameters = Parameters(k, "").Select(Parameter).ToArray(), data = Array.Empty<object>() })
+                .Concat(WidgetScript.All(errors).Select(s => new { kind = "script", type = s.Id, name = s.Name, parameters = Parameters("script", s.Id).Select(Parameter).ToArray(), data = s.DataFields.Select(Parameter).ToArray() })).ToArray();
             return WidgetMcpContext.Result(new { types, errors });
         }, cancellationToken);
 
@@ -337,5 +365,62 @@ namespace Wallpaper
             string error = desktop.Refresh(desktop.RefreshWidgets);
             return WidgetMcpContext.Result(new { widget = ReadState(widget, error), desktop = desktop.Status(), runtimeError = error });
         }, cancellationToken);
+    }
+
+    // 스크립트 위젯의 메모리 전용 실시간 값 저장소. 디스크(preferences.xml)에는 기록하지 않는다.
+    internal sealed class WidgetLiveDataStore
+    {
+        private readonly Dictionary<string, Dictionary<string, string>> values = new Dictionary<string, Dictionary<string, string>>();
+
+        public IDictionary<string, string> Get(string widgetId)
+        {
+            Dictionary<string, string> entry;
+            return values.TryGetValue(widgetId, out entry) ? entry : null;
+        }
+
+        public Dictionary<string, string> Merge(string widgetId, IList<WidgetParameter> fields, Dictionary<string, string> incoming)
+        {
+            DesktopMcpTools.ValidateDataValues(fields, incoming);
+            Dictionary<string, string> current;
+            if (!values.TryGetValue(widgetId, out current))
+            {
+                current = new Dictionary<string, string>();
+                values[widgetId] = current;
+            }
+            foreach (var pair in incoming) current[pair.Key] = pair.Value;
+            return current;
+        }
+
+        public void Remove(string widgetId) { values.Remove(widgetId); }
+
+        public void Prune(Func<string, bool> exists)
+        {
+            foreach (var id in values.Keys.ToArray())
+                if (!exists(id)) values.Remove(id);
+        }
+    }
+
+    internal sealed class WidgetDataMcpFeature : IWidgetMcpFeature
+    {
+        private readonly WidgetMcpContext context;
+        public WidgetDataMcpFeature(WidgetMcpContext context) { this.context = context; }
+        public bool Supports(WidgetSettings widget) => widget.Kind == "script";
+        public string[] Tools => new[] { "widget_data" };
+        public void Register(IMcpServerBuilder builder) { builder.WithTools(this); }
+
+        [McpServerTool(Name = "widget_data", Destructive = false, OpenWorld = false)]
+        [Description("스크립트 위젯의 실시간 데이터(widget.json의 data 항목)를 메모리에만 반영하고 해당 위젯만 다시 그립니다. preferences.xml에 저장하지 않으며 revision과 무관하게 동작하고 편집 중에도 값을 받습니다. 전달하지 않은 항목은 이전 값을 유지합니다.")]
+        public Task<CallToolResult> UpdateData(
+            [Description("widgets_list의 스크립트 위젯 ID")] string widgetId,
+            [Description("갱신할 data 항목 이름과 문자열 값 객체(최대 100개). 생략한 항목은 이전 값을 유지합니다.")] Dictionary<string, string> values,
+            CancellationToken cancellationToken) => Context.OnUi(() =>
+        {
+            var widget = Context.Require(widgetId, Supports);
+            if (Context.ApplyData == null) throw new McpException("실시간 데이터 갱신을 사용할 수 없습니다.");
+            int rendered = Context.ApplyData(widget, values);
+            return WidgetMcpContext.Result(new { widgetId = widget.Id, updated = values.Keys.ToArray(), rendered });
+        }, cancellationToken);
+
+        private WidgetMcpContext Context => context;
     }
 }

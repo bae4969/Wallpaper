@@ -25,13 +25,15 @@ namespace Wallpaper
         public readonly Func<string, bool> IsEditing;
         public readonly Func<Dictionary<string, string>> Names;
         public readonly Func<string, HardwareSnapshot> Snapshot;
+        public readonly Func<WidgetSettings, Dictionary<string, string>, int> ApplyData;
 
         public WidgetMcpContext(UserPreferences preferences, Dispatcher dispatcher, Action save,
             Action<WidgetSettings> apply, Func<string, bool> isEditing,
-            Func<Dictionary<string, string>> names, Func<string, HardwareSnapshot> snapshot)
+            Func<Dictionary<string, string>> names, Func<string, HardwareSnapshot> snapshot,
+            Func<WidgetSettings, Dictionary<string, string>, int> applyData = null)
         {
             Preferences = preferences; Dispatcher = dispatcher; Save = save; Apply = apply;
-            IsEditing = isEditing; Names = names; Snapshot = snapshot;
+            IsEditing = isEditing; Names = names; Snapshot = snapshot; ApplyData = applyData;
         }
 
         public async Task<T> OnUi<T>(Func<T> action, CancellationToken cancellationToken)
@@ -80,6 +82,7 @@ namespace Wallpaper
             this.desktop = desktop;
             Features.Add(new MemoMcpFeature(context));
             Features.Add(new PcMcpFeature(context));
+            if (context.ApplyData != null) Features.Add(new WidgetDataMcpFeature(context));
             if (desktop != null) Features.Add(new DesktopMcpTools(desktop));
         }
 

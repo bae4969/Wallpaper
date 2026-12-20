@@ -159,6 +159,7 @@ namespace Wallpaper
         public double Width = 300, Height = 150, Interval = 1;
         public bool Metrics;
         public readonly List<WidgetParameter> Parameters = new List<WidgetParameter>();
+        public readonly List<WidgetParameter> DataFields = new List<WidgetParameter>();
 
         public static string Folder { get { return Path.Combine(SceneLibrary.Root, "widgets"); } }
 
@@ -194,6 +195,8 @@ namespace Wallpaper
                 if (root.TryGetProperty("metrics", out value)) definition.Metrics = value.ValueKind == JsonValueKind.True;
                 if (root.TryGetProperty("params", out value))
                     foreach (var property in value.EnumerateObject()) definition.Parameters.Add(WidgetParameter.Parse(property.Name, property.Value));
+                if (root.TryGetProperty("data", out value))
+                    foreach (var property in value.EnumerateObject()) definition.DataFields.Add(WidgetParameter.Parse(property.Name, property.Value));
             }
             CheckXaml(definition.Xaml);
             return definition;
@@ -282,6 +285,8 @@ namespace Wallpaper.Scripting
         public DateTime Now { get; private set; }
         public IDictionary<string, object> Params { get; private set; }
         public IDictionary<string, Color> ParamColors { get; private set; }
+        public IDictionary<string, object> Data { get; private set; }
+        public IDictionary<string, Color> DataColors { get; private set; }
 
         public double Cpu { get; private set; }
         public double CpuRatio { get { return Cpu / 100; } }
@@ -302,6 +307,8 @@ namespace Wallpaper.Scripting
             Now = DateTime.Now;
             Params = new Dictionary<string, object>();
             ParamColors = new Dictionary<string, Color>();
+            Data = new Dictionary<string, object>();
+            DataColors = new Dictionary<string, Color>();
             Gpus = new List<GpuInfo>();
         }
 
@@ -319,6 +326,23 @@ namespace Wallpaper.Scripting
             Params = typed;
             ParamColors = colors;
             Changed();
+        }
+
+        internal void SetData(IEnumerable<Wallpaper.WidgetParameter> fields, IDictionary<string, string> values)
+        {
+            var typed = new Dictionary<string, object>();
+            var colors = new Dictionary<string, Color>();
+            foreach (var field in fields)
+            {
+                var value = field.Value(values);
+                typed[field.Name] = value;
+                var brush = value as SolidColorBrush;
+                if (brush != null) colors[field.Name] = brush.Color;
+            }
+            Data = typed;
+            DataColors = colors;
+            Changed(nameof(Data));
+            Changed(nameof(DataColors));
         }
 
         internal void Update(DateTime now, Wallpaper.HardwareSnapshot snapshot)
@@ -342,9 +366,9 @@ namespace Wallpaper.Scripting
             Changed();
         }
 
-        private void Changed()
+        private void Changed(string name = "")
         {
-            if (PropertyChanged != null) PropertyChanged(this, new PropertyChangedEventArgs(String.Empty));
+            if (PropertyChanged != null) PropertyChanged(this, new PropertyChangedEventArgs(name));
         }
     }
 

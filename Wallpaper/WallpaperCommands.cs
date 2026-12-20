@@ -30,7 +30,7 @@ namespace Wallpaper
                                여러 모니터를 실제 배치대로 한 장에 그린다(이어짐·반사 확인용). 좌표는 메인 왼쪽 위 기준.
                                메인과 높이가 겹치는 좌우 화면은 메인 풍경을 잇고, 나머지(아래 등)는 서브 구성을 그린다.
                                --screen 만 주면 기본 서브(아래 가운데)는 넣지 않는다
-  --render-widget <위젯 id|폴더> <out.png> [--option 이름=값]...
+  --render-widget <위젯 id|폴더> <out.png> [--option 이름=값]... [--data 이름=값]...
                                스크립트 위젯 하나를 어두운 배경 위에 PNG로 저장(하드웨어 값은 실제 측정)
 
 공통 옵션: --out <파일>  출력을 UTF-8 파일로 쓴다(콘솔 인코딩이 다른 환경용)
@@ -113,6 +113,9 @@ Start-Process -Wait 로 실행한다(cmd·bash·파이썬 subprocess 는 출력�
                 foreach (var parameter in widget.Parameters)
                     output.WriteLine("      " + parameter.Name.PadRight(14) + parameter.Type.PadRight(8) + " 기본 " + parameter.Default.PadRight(12) + " " + parameter.Label
                         + (parameter.Choices.Count > 0 ? " [" + String.Join("|", parameter.Choices.Select(c => c.Key)) + "]" : ""));
+                foreach (var field in widget.DataFields)
+                    output.WriteLine("      [data] " + field.Name.PadRight(14) + field.Type.PadRight(8) + " 기본 " + field.Default.PadRight(12) + " " + field.Label
+                        + (field.Choices.Count > 0 ? " [" + String.Join("|", field.Choices.Select(c => c.Key)) + "]" : ""));
             }
             foreach (var error in errors) output.WriteLine("읽기 오류: " + error);
             return errors.Count == 0 ? 0 : 1;
@@ -143,7 +146,10 @@ Start-Process -Wait 로 실행한다(cmd·bash·파이썬 subprocess 는 출력�
                 {
                     try
                     {
-                        widget.Build(new Scripting.WidgetData());
+                        var data = new Scripting.WidgetData();
+                        data.SetParams(widget.Parameters, null);
+                        data.SetData(widget.DataFields, null);
+                        widget.Build(data);
                         output.WriteLine("통과  widgets\\" + widget.Id);
                     }
                     catch (Exception error) { failed++; output.WriteLine("실패  widgets\\" + widget.Id + ": " + error.Message); }
@@ -281,16 +287,23 @@ Start-Process -Wait 로 실행한다(cmd·bash·파이썬 subprocess 는 출력�
         private static int RenderWidget(TextWriter output, List<string> arguments)
         {
             var options = new Dictionary<string, string>();
+            var dataValues = new Dictionary<string, string>();
             string option;
             while ((option = Option(arguments, "--option")) != null)
             {
                 int equals = option.IndexOf('=');
                 if (equals > 0) options[option.Substring(0, equals)] = option.Substring(equals + 1);
             }
+            while ((option = Option(arguments, "--data")) != null)
+            {
+                int equals = option.IndexOf('=');
+                if (equals > 0) dataValues[option.Substring(0, equals)] = option.Substring(equals + 1);
+            }
             if (arguments.Count < 3) { output.Write(Usage); return 2; }
             var widget = WidgetScript.Load(arguments[1]);
             var data = new Scripting.WidgetData();
             data.SetParams(widget.Parameters, options);
+            data.SetData(widget.DataFields, dataValues);
             HardwareSnapshot snapshot = null;
             if (widget.Metrics)
             {
