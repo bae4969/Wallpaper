@@ -31,6 +31,8 @@ namespace Wallpaper
         // 배경 세트(장면 id, 빈 값은 Windows 배경화면)와 메인 모니터(모니터 키, 빈 값이면 Windows 주 모니터). 나머지 화면은 서브 구성을 쓴다.
         public string Scene = "";
         public string MainDisplay = "";
+        // 장면 목록 표시 순서(장면 id 목록). 비어 있거나 없는 항목은 알파벳 순으로 뒤에 이어 붙인다.
+        public readonly List<string> SceneOrder = new List<string>();
         // 2세트로 합친 예전 서브 전용 장면 → 세트 id
         private static readonly Dictionary<string, string> MergedScenes = new Dictionary<string, string>
         {
@@ -40,6 +42,16 @@ namespace Wallpaper
         public WidgetSettings Widget(string id)
         {
             return Widgets.FirstOrDefault(w => w.Id == id);
+        }
+
+        public List<T> SortScenes<T>(IEnumerable<T> items, Func<T, string> idSelector)
+        {
+            var list = items.ToList();
+            if (SceneOrder.Count == 0) return list;
+            var rank = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < SceneOrder.Count; i++) rank[SceneOrder[i]] = i;
+            return list.Select((item, idx) => new { item, idx, order = rank.TryGetValue(idSelector(item) ?? "", out var r) ? r : Int32.MaxValue })
+                .OrderBy(x => x.order).ThenBy(x => x.idx).Select(x => x.item).ToList();
         }
 
         public static UserPreferences Load()
@@ -74,6 +86,14 @@ namespace Wallpaper
                     settings.Scene = (string)sceneElement.Attribute("id") ?? "";
                     settings.MainDisplay = (string)sceneElement.Attribute("main") ?? "";
                 }
+                var sceneOrder = document.Element("sceneOrder");
+                if (sceneOrder != null)
+                    foreach (var item in sceneOrder.Elements("item"))
+                    {
+                        var id = (string)item.Attribute("id");
+                        if (!String.IsNullOrEmpty(id) && !settings.SceneOrder.Contains(id, StringComparer.OrdinalIgnoreCase))
+                            settings.SceneOrder.Add(id);
+                    }
                 var widgets = document.Element("widgets");
                 if (widgets != null)
                     foreach (var element in widgets.Elements("widget"))
@@ -103,6 +123,8 @@ namespace Wallpaper
                     new XAttribute("quality", EffectQuality.ToString(CultureInfo.InvariantCulture)), new XAttribute("pauseCovered", PauseWhenCovered), new XAttribute("pauseBattery", PauseOnBattery)),
                 new XElement("scene", new XAttribute("id", Scene), new XAttribute("main", MainDisplay)),
                 new XElement("widgets", Widgets.Select(WriteWidget)));
+            if (SceneOrder.Count > 0)
+                document.Add(new XElement("sceneOrder", SceneOrder.Select(id => new XElement("item", new XAttribute("id", id)))));
             // 저장 실패 시 기존 파일이 잘리지 않도록 같은 폴더에서 완성한 뒤 교체한다.
             var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try { document.Save(temporary); File.Move(temporary, path, true); }

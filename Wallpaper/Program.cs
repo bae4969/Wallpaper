@@ -540,7 +540,7 @@ namespace Wallpaper
         // ---- 설정 창이 요청하는 일(ISettingsHost) ----
 
         IEnumerable<SettingsWindow.DisplayEntry> ISettingsHost.Displays() { return DisplayEntries(); }
-        IList<SceneDefinition> ISettingsHost.Scenes() { return SceneLibrary.Scenes(); }
+        IList<SceneDefinition> ISettingsHost.Scenes() { return preferences.SortScenes(SceneLibrary.Scenes(), s => s.Id); }
         IList<WidgetScript> ISettingsHost.ScriptTypes() { return WidgetScript.All(); }
         void ISettingsHost.ApplyPerformance() { ApplyPerformance(); }
         void ISettingsHost.RequestShutdown() { Shutdown(); }
@@ -604,6 +604,30 @@ namespace Wallpaper
             SyncWidgets();
         }
 
+        void ISettingsHost.ReorderWidgets(IList<string> ids)
+        {
+            if (ids == null || ids.Count == 0) return;
+            var map = preferences.Widgets.ToDictionary(w => w.Id);
+            var ordered = new List<WidgetSettings>();
+            foreach (var id in ids)
+                if (map.Remove(id, out var widget)) ordered.Add(widget);
+            foreach (var widget in preferences.Widgets)
+                if (map.ContainsKey(widget.Id)) ordered.Add(widget);
+            preferences.Widgets.Clear();
+            preferences.Widgets.AddRange(ordered);
+            preferences.Save();
+        }
+
+        void ISettingsHost.ReorderScenes(IList<string> ids)
+        {
+            preferences.SceneOrder.Clear();
+            if (ids != null)
+                foreach (var id in ids)
+                    if (!String.IsNullOrEmpty(id) && !preferences.SceneOrder.Contains(id, StringComparer.OrdinalIgnoreCase))
+                        preferences.SceneOrder.Add(id);
+            preferences.Save();
+        }
+
         IList<string> ISettingsHost.SceneUsers(string scene)
         {
             return preferences.Scene == scene ? OrderedMonitors.Select(m => DisplayName(m.Screen.DeviceName)).ToList() : new List<string>();
@@ -613,6 +637,7 @@ namespace Wallpaper
         void ISettingsHost.DeleteScene(string scene)
         {
             if (preferences.Scene == scene) preferences.Scene = "";
+            preferences.SceneOrder.RemoveAll(id => String.Equals(id, scene, StringComparison.OrdinalIgnoreCase));
             SavePreferences();
             SyncMonitors();
             SceneLibrary.DeleteScene(scene);
