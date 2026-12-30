@@ -147,7 +147,8 @@ namespace Wallpaper
 
         public static void Apply(CalendarView calendar, IDictionary<string, string> values)
         {
-            calendar.Configure((string)Calendar[0].Value(values) == "월요일", (bool)Calendar[1].Value(values), (Brush)Calendar[2].Value(values), (Brush)Calendar[3].Value(values));
+            calendar.Configure((string)Calendar[0].Value(values) == "월요일", (bool)Calendar[1].Value(values),
+                (Brush)Calendar[2].Value(values), (Brush)Calendar[3].Value(values), CalendarOptions.ReadShowAgenda(values));
         }
     }
 

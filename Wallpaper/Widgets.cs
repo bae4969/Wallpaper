@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Windows;
@@ -294,25 +295,39 @@ namespace Wallpaper
 
     public sealed class CalendarView : Border
     {
+        private const double BaseWidth = 534;
+        private const double BaseHeight = 574;
+        private const double AgendaHeight = 112;
+        private const double Pad = 128;
+        private const double TitleRowHeight = 50;
+        private const double WeekRowHeight = 34;
+        private const double DaysGridHeight = 234;
+
         private readonly TextBlock title;
         private readonly Grid week;
         private readonly Grid days;
+        private readonly Border agendaContainer;
+        private readonly StackPanel agendaList;
         private DateTime shown = DateTime.Today;
-        private bool mondayFirst, otherMonth = true;
+        private bool mondayFirst, otherMonth = true, showAgenda;
         private Brush textColor = Theme.White, todayColor = Theme.White;
+        private CalendarMonthData monthData;
+        private List<CalendarEventItem> shownAgenda = new List<CalendarEventItem>();
 
         public CalendarView()
         {
             // Keep the 112px fade outside the calendar content, with a little extra breathing room.
-            Width = 534;
-            Height = 574;
-            Padding = new Thickness(128);
+            Width = BaseWidth;
+            Height = BaseHeight;
+            Padding = new Thickness(Pad);
             Background = Theme.Fade(Width, Height);
 
             var layout = new Grid();
-            layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(50) });
-            layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(34) });
-            layout.RowDefinitions.Add(new RowDefinition());
+            layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(TitleRowHeight) });
+            layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(WeekRowHeight) });
+            layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(DaysGridHeight) });
+            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
             title = Theme.Text("", 24, Theme.White);
             title.FontWeight = FontWeights.SemiBold;
             title.HorizontalAlignment = HorizontalAlignment.Left;
@@ -329,20 +344,75 @@ namespace Wallpaper
             for (int i = 0; i < 6; i++) days.RowDefinitions.Add(new RowDefinition());
             Grid.SetRow(days, 2);
             layout.Children.Add(days);
+
+            agendaList = new StackPanel();
+            agendaContainer = new Border
+            {
+                Height = AgendaHeight,
+                Margin = new Thickness(0, 8, 0, 0),
+                Padding = new Thickness(0, 8, 0, 0),
+                BorderThickness = new Thickness(0, 1, 0, 0),
+                BorderBrush = Theme.Brush("#33FFFFFF"),
+                Visibility = Visibility.Collapsed,
+                Child = agendaList
+            };
+            Grid.SetRow(agendaContainer, 3);
+            layout.Children.Add(agendaContainer);
+
             Child = layout;
             BuildWeek();
         }
 
-        // 위젯 설정: 주 시작 요일, 지난·다음 달 날짜 표시, 글자 색, 오늘 강조 색
-        public void Configure(bool startMonday, bool showOtherMonth, Brush text, Brush today)
+        // 위젯 설정: 주 시작 요일, 지난·다음 달 날짜 표시, 글자 색, 오늘 강조 색, 하단 일정 요약 표시
+        public void Configure(bool startMonday, bool showOtherMonth, Brush text, Brush today, bool agenda = false)
         {
             mondayFirst = startMonday;
             otherMonth = showOtherMonth;
             textColor = text;
             todayColor = today;
+            showAgenda = agenda;
+            Height = showAgenda ? BaseHeight + AgendaHeight + 8 : BaseHeight;
+            agendaContainer.Visibility = showAgenda ? Visibility.Visible : Visibility.Collapsed;
+            Background = Theme.Fade(Width, Height);
             title.Foreground = textColor;
             BuildWeek();
             UpdateDate(shown);
+        }
+
+        public void SetEvents(CalendarMonthData data)
+        {
+            monthData = data;
+            UpdateDate(shown);
+        }
+
+        // 콘텐츠 영역 내 정규화 좌표(0~1)를 달력 날짜로 변환한다. 날짜 칸이 아니면 null.
+        public DateTime? HitTestDate(double normalizedX, double normalizedY)
+        {
+            if (normalizedX < 0 || normalizedX > 1 || normalizedY < 0 || normalizedY > 1) return null;
+            double contentWidth = Width - Pad * 2;
+            double contentHeight = Height - Pad * 2;
+            double x = normalizedX * contentWidth;
+            double y = normalizedY * contentHeight;
+
+            if (y >= TitleRowHeight + WeekRowHeight && y < TitleRowHeight + WeekRowHeight + DaysGridHeight)
+            {
+                int col = Math.Max(0, Math.Min(6, (int)Math.Floor(x / (contentWidth / 7.0))));
+                int row = Math.Max(0, Math.Min(5, (int)Math.Floor((y - TitleRowHeight - WeekRowHeight) / (DaysGridHeight / 6.0))));
+                var dates = CalendarMath.Dates(shown, mondayFirst);
+                var picked = dates[row * 7 + col];
+                if (!otherMonth && picked.Month != shown.Month) return null;
+                return picked.Date;
+            }
+            if (showAgenda && shownAgenda.Count > 0 && y >= TitleRowHeight + WeekRowHeight + DaysGridHeight + 16)
+            {
+                int itemIndex = (int)Math.Floor((y - (TitleRowHeight + WeekRowHeight + DaysGridHeight + 16)) / 28.0);
+                if (itemIndex >= 0 && itemIndex < shownAgenda.Count)
+                {
+                    var ev = shownAgenda[itemIndex];
+                    return ev.Start.Date < shown.Date ? shown.Date : ev.Start.Date;
+                }
+            }
+            return null;
         }
 
         private void BuildWeek()
@@ -373,24 +443,119 @@ namespace Wallpaper
                 var date = dates[i];
                 var inMonth = date.Month == today.Month;
                 var isToday = date.Date == today.Date;
+                var isHoliday = monthData != null && monthData.IsHoliday(date);
                 if (!inMonth && !otherMonth) continue;
-                var color = !inMonth ? Theme.Brush("#FF555C6B") : date.DayOfWeek == DayOfWeek.Sunday ? Theme.Sunday
+                var color = !inMonth ? Theme.Brush("#FF555C6B")
+                    : (date.DayOfWeek == DayOfWeek.Sunday || isHoliday) ? Theme.Sunday
                     : date.DayOfWeek == DayOfWeek.Saturday ? Theme.Saturday : textColor;
-                var text = Theme.Text(date.Day.ToString(CultureInfo.InvariantCulture), 16,
+                var text = Theme.Text(date.Day.ToString(CultureInfo.InvariantCulture), 15.5,
                     isToday ? (bright ? Theme.Brush("#FF20232B") : Theme.White) : color);
                 text.FontWeight = isToday ? FontWeights.Bold : FontWeights.Normal;
-                var cell = new Border
+                var circle = new Border
                 {
-                    Width = 34, Height = 34,
+                    Width = 28, Height = 28,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
-                    CornerRadius = new CornerRadius(17),
+                    CornerRadius = new CornerRadius(14),
                     Background = isToday ? todayColor : Brushes.Transparent,
                     Child = text
                 };
-                Grid.SetRow(cell, i / 7);
-                Grid.SetColumn(cell, i % 7);
-                days.Children.Add(cell);
+
+                var cellStack = new StackPanel
+                {
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                cellStack.Children.Add(circle);
+
+                var dotRow = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Height = 6,
+                    Margin = new Thickness(0, 1, 0, 0)
+                };
+                if (monthData != null)
+                {
+                    var colors = monthData.ColorsOn(date, 4);
+                    foreach (var hex in colors)
+                    {
+                        var dotBrush = WidgetParameter.Brush(hex) ?? Theme.Brush("#FF7AA2F7");
+                        dotRow.Children.Add(new System.Windows.Shapes.Ellipse
+                        {
+                            Width = 4.5,
+                            Height = 4.5,
+                            Fill = dotBrush,
+                            Opacity = inMonth ? 0.95 : 0.4,
+                            Margin = new Thickness(1, 0, 1, 0)
+                        });
+                    }
+                }
+                cellStack.Children.Add(dotRow);
+
+                Grid.SetRow(cellStack, i / 7);
+                Grid.SetColumn(cellStack, i % 7);
+                days.Children.Add(cellStack);
+            }
+            UpdateAgenda(today);
+        }
+
+        private void UpdateAgenda(DateTime now)
+        {
+            agendaList.Children.Clear();
+            shownAgenda.Clear();
+            if (!showAgenda) return;
+
+            if (monthData == null || !monthData.Connected)
+            {
+                var hint = Theme.Text("Google 캘린더를 연결하면 일정이 표시됩니다", 11.5, Theme.Muted);
+                hint.HorizontalAlignment = HorizontalAlignment.Left;
+                hint.Margin = new Thickness(0, 4, 0, 0);
+                agendaList.Children.Add(hint);
+                return;
+            }
+
+            shownAgenda = monthData.Upcoming(now, 3);
+            if (shownAgenda.Count == 0)
+            {
+                var empty = Theme.Text("이번 달 다가오는 일정이 없습니다", 11.5, Theme.Muted);
+                empty.HorizontalAlignment = HorizontalAlignment.Left;
+                empty.Margin = new Thickness(0, 4, 0, 0);
+                agendaList.Children.Add(empty);
+                return;
+            }
+
+            foreach (var item in shownAgenda)
+            {
+                var row = new Grid { Height = 28 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(76) });
+                row.ColumnDefinitions.Add(new ColumnDefinition());
+
+                var dot = new System.Windows.Shapes.Ellipse
+                {
+                    Width = 6, Height = 6,
+                    Fill = WidgetParameter.Brush(item.Color) ?? Theme.Brush("#FF7AA2F7"),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                row.Children.Add(dot);
+
+                var when = item.Start.Date == now.Date
+                    ? (item.AllDay ? "오늘 · 종일" : "오늘 " + item.Start.ToString("HH:mm", CultureInfo.InvariantCulture))
+                    : (item.AllDay ? item.Start.ToString("M/d", CultureInfo.InvariantCulture) + " · 종일" : item.Start.ToString("M/d HH:mm", CultureInfo.InvariantCulture));
+                var timeText = Theme.Text(when, 11.5, Theme.Muted);
+                timeText.HorizontalAlignment = HorizontalAlignment.Left;
+                Grid.SetColumn(timeText, 1);
+                row.Children.Add(timeText);
+
+                var summaryText = Theme.Text(item.Summary, 12.5, textColor);
+                summaryText.HorizontalAlignment = HorizontalAlignment.Left;
+                summaryText.TextTrimming = TextTrimming.CharacterEllipsis;
+                Grid.SetColumn(summaryText, 2);
+                row.Children.Add(summaryText);
+
+                agendaList.Children.Add(row);
             }
         }
     }
