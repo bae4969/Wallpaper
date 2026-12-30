@@ -196,6 +196,44 @@
         </Setter>
     </Style>
 
+    <!-- ===== PasswordBox ===== -->
+    <Style TargetType="PasswordBox">
+        <Setter Property="Background"      Value="{DynamicResource Bae.SurfaceAlt}"/>
+        <Setter Property="Foreground"      Value="{DynamicResource Bae.TextPrimary}"/>
+        <Setter Property="BorderBrush"     Value="{DynamicResource Bae.Border}"/>
+        <Setter Property="CaretBrush"      Value="{DynamicResource Bae.TextPrimary}"/>
+        <Setter Property="SelectionBrush"  Value="{DynamicResource Bae.Accent}"/>
+        <Setter Property="SelectionOpacity" Value="0.45"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Padding"         Value="8,5"/>
+        <Setter Property="MinHeight"       Value="30"/>
+        <Setter Property="FontFamily"      Value="{StaticResource Bae.Font.Ui}"/>
+        <Setter Property="FontSize"        Value="13"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="PasswordBox">
+                    <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{StaticResource Bae.CornerRadius.Small}" SnapsToDevicePixels="True">
+                        <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                      Focusable="False" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Bae.BorderHover}"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Bae.Accent}"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.55"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- ===== CheckBox ===== -->
     <Style TargetType="CheckBox">
         <Setter Property="Background"      Value="{DynamicResource Bae.SurfaceAlt}"/>
