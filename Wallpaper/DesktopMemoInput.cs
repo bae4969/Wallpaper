@@ -15,15 +15,18 @@ namespace Wallpaper
         private readonly MouseProc callback;
         private readonly Dispatcher dispatcher;
         private readonly Action<Native.Point> doubleClick;
+        private readonly Action<Native.Point> singleClick;
         private IntPtr hook;
         private Native.Point previous;
+        private Native.Point downPoint;
         private uint previousTime;
-        private bool firstClick, pending;
+        private bool firstClick, pending, downActive;
 
-        public DesktopMemoInput(Dispatcher ui, Action<Native.Point> onDoubleClick)
+        public DesktopMemoInput(Dispatcher ui, Action<Native.Point> onDoubleClick, Action<Native.Point> onSingleClick = null)
         {
             dispatcher = ui;
             doubleClick = onDoubleClick;
+            singleClick = onSingleClick;
             callback = MouseMessage;
             hook = SetWindowsHookEx(14, callback, GetModuleHandle(null), 0);
             if (hook == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -43,17 +46,35 @@ namespace Wallpaper
                     firstClick = !pending;
                     previous = data.Point;
                     previousTime = data.Time;
+                    downPoint = data.Point;
+                    downActive = true;
                 }
                 else if (pending)
                 {
                     pending = false;
-                    if (nearby)
+                    downActive = false;
+                    if (nearby && doubleClick != null)
                     {
                         var point = data.Point;
                         dispatcher.BeginInvoke(new Action(() => { if (hook != IntPtr.Zero) doubleClick(point); }));
                     }
                 }
-                else if (!nearby) firstClick = false;
+                else
+                {
+                    if (!nearby) firstClick = false;
+                    if (downActive)
+                    {
+                        downActive = false;
+                        var drag = Forms.SystemInformation.DragSize;
+                        bool cleanClick = Math.Abs((long)data.Point.X - downPoint.X) <= Math.Max(4, drag.Width / 2) &&
+                            Math.Abs((long)data.Point.Y - downPoint.Y) <= Math.Max(4, drag.Height / 2);
+                        if (cleanClick && singleClick != null)
+                        {
+                            var point = data.Point;
+                            dispatcher.BeginInvoke(new Action(() => { if (hook != IntPtr.Zero) singleClick(point); }));
+                        }
+                    }
+                }
             }
             return CallNextHookEx(hook, code, message, pointer);
         }

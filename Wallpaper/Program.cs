@@ -62,6 +62,9 @@ namespace Wallpaper
         private readonly Dictionary<string, HardwareFeed> feeds = new Dictionary<string, HardwareFeed>();
         private readonly Dictionary<string, HardwareSnapshot> snapshots = new Dictionary<string, HardwareSnapshot>();
         private readonly Dictionary<string, HardwareHistory> histories = new Dictionary<string, HardwareHistory>();
+        // 달력 Google 동기화 피드(위젯마다 하나)와 이번 달 마지막 데이터
+        private readonly Dictionary<string, GoogleCalendarFeed> calendarFeeds = new Dictionary<string, GoogleCalendarFeed>();
+        private readonly Dictionary<string, CalendarMonthData> calendarMonths = new Dictionary<string, CalendarMonthData>();
         // 스크립트 위젯의 메모리 전용 실시간 데이터(preferences.xml 에 저장하지 않음)
         private readonly WidgetLiveDataStore liveData = new WidgetLiveDataStore();
         // 마지막으로 맞춘 화면 구성(Monitors.Describe)
@@ -91,6 +94,9 @@ namespace Wallpaper
         private DesktopMemoInput memoInput;
         private MemoEditorWindow memoEditor;
         private string memoEditingId;
+        private CalendarDetailWindow calendarDetail;
+        private string calendarDetailWidgetId;
+        private long calendarDetailClosedTick;
 
         public ClockApplication()
         {
@@ -157,6 +163,7 @@ namespace Wallpaper
             timer.Start();
             SystemEvents.DisplaySettingsChanged += DisplayChanged;
             SystemEvents.UserPreferenceChanged += PreferenceChanged;
+            GoogleCalendarService.Shared.AuthChanged += CalendarAuthChanged;
             StartMcp();
         }
 
@@ -329,6 +336,7 @@ namespace Wallpaper
                 }
             }
             UpdateFeeds();
+            UpdateCalendarFeeds();
             UpdateMemoInput();
             liveData.Prune(id => preferences.Widget(id) != null);
             if (dirty)
@@ -355,6 +363,7 @@ namespace Wallpaper
                 runtime.Calendar = new CalendarView();
                 runtime.Calendar.UpdateDate(now);
                 BuiltInWidgetOptions.Apply(runtime.Calendar, widget.Options);
+                if (calendarMonths.TryGetValue(widget.Id, out var monthData)) runtime.Calendar.SetEvents(monthData);
                 view = runtime.Calendar;
             }
             else if (widget.Kind == "hardware")
@@ -407,6 +416,7 @@ namespace Wallpaper
         private void DestroyWidget(MonitorRuntime monitor, string id)
         {
             if (memoEditingId == id && memoEditor != null) memoEditor.Close();
+            if (calendarDetailWidgetId == id && calendarDetail != null) calendarDetail.Close();
             var runtime = monitor.Items[id];
             monitor.Items.Remove(id);
             if (runtime.UsesMetrics) LocalMetrics.Release();
@@ -448,6 +458,80 @@ namespace Wallpaper
             snapshots.Remove(id);
             histories.Remove(id);
             feed.Dispose();
+        }
+
+        // Google 캘린더 동기화 피드도 위젯마다 하나: 어느 화면에든 달력이 놓여 있으면 돌리고, 없으면 멈춘다.
+        private void UpdateCalendarFeeds()
+        {
+            var shown = new HashSet<string>(Runtimes.Where(r => r.Calendar != null).Select(r => r.Settings.Id));
+            foreach (var id in calendarFeeds.Keys.ToArray())
+                if (!shown.Contains(id)) StopCalendarFeed(id);
+            foreach (var id in shown)
+            {
+                var widget = preferences.Widget(id);
+                if (widget == null) continue;
+                if (!calendarFeeds.TryGetValue(id, out var feed))
+                {
+                    feed = new GoogleCalendarFeed(GoogleCalendarService.Shared);
+                    calendarFeeds.Add(id, feed);
+                    var key = id;
+                    feed.Updated += data =>
+                    {
+                        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+                        Dispatcher.BeginInvoke(new Action(() => ShowCalendarMonth(key, feed, data)));
+                    };
+                    feed.Configure(CalendarOptions.ReadCalendars(widget.Options), CalendarOptions.ReadSyncMinutes(widget.Options));
+                    feed.Start();
+                }
+                else
+                {
+                    feed.Configure(CalendarOptions.ReadCalendars(widget.Options), CalendarOptions.ReadSyncMinutes(widget.Options));
+                }
+            }
+        }
+
+        private void StopCalendarFeed(string id)
+        {
+            if (!calendarFeeds.TryGetValue(id, out var feed)) return;
+            calendarFeeds.Remove(id);
+            calendarMonths.Remove(id);
+            feed.Dispose();
+        }
+
+        private void SyncCalendarFeed(string id, bool force)
+        {
+            var widget = preferences.Widget(id);
+            if (widget == null || !calendarFeeds.TryGetValue(id, out var feed)) return;
+            feed.Configure(CalendarOptions.ReadCalendars(widget.Options), CalendarOptions.ReadSyncMinutes(widget.Options));
+            _ = feed.RefreshAsync(DateTime.Today.Year, DateTime.Today.Month, force);
+        }
+
+        private void CalendarAuthChanged()
+        {
+            if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (shuttingDown) return;
+                foreach (var id in calendarFeeds.Keys.ToArray()) SyncCalendarFeed(id, true);
+            }));
+        }
+
+        private void ShowCalendarMonth(string id, GoogleCalendarFeed feed, CalendarMonthData data)
+        {
+            if (shuttingDown || !calendarFeeds.TryGetValue(id, out var current) || current != feed) return;
+            var today = DateTime.Today;
+            if (data.Year == today.Year && data.Month == today.Month)
+            {
+                calendarMonths[id] = data;
+                foreach (var monitor in monitors.Values)
+                {
+                    if (!monitor.Items.TryGetValue(id, out var runtime) || runtime.Calendar == null) continue;
+                    runtime.Calendar.SetEvents(data);
+                    runtime.Widget.Render();
+                    if (editorWindow != null && editing == monitor) editorWindow.RefreshWidget(id);
+                }
+            }
+            if (calendarDetail != null && calendarDetailWidgetId == id) calendarDetail.ApplyMonthData(data);
         }
 
         private void ShowSnapshot(string id, HardwareFeed feed, HardwareSnapshot snapshot)
@@ -748,6 +832,7 @@ namespace Wallpaper
         private void OpenEditor(string device)
         {
             if (memoEditor != null) memoEditor.Close();
+            if (calendarDetail != null) calendarDetail.Close();
             MonitorRuntime monitor;
             if (!monitors.TryGetValue(device, out monitor)) return;
             if (editorWindow != null)
@@ -867,6 +952,16 @@ namespace Wallpaper
         // 위젯 설정 창(시계·달력·스크립트 위젯). 설정 값은 모든 화면이 함께 쓴다. 바꾸면 바로 반영하고 닫을 때 저장한다.
         private void EditOptions(WidgetSettings widget)
         {
+            if (widget.Kind == "calendar")
+            {
+                var calWindow = new CalendarSettingsWindow(WidgetNames()[widget.Id], widget.Options, GoogleCalendarService.Shared,
+                    () => ApplyOptions(widget), () => SyncCalendarFeed(widget.Id, true)) { Owner = DialogOwner };
+                optionsEditingId = widget.Id;
+                try { calWindow.ShowDialog(); }
+                finally { optionsEditingId = null; }
+                SavePreferences();
+                return;
+            }
             // 위젯 고유 값 + 공통(배경 진하기·그라데이션 범위)
             var own = BuiltInWidgetOptions.For(widget.Kind);
             if (own == null && widget.Kind == "script")
@@ -905,14 +1000,66 @@ namespace Wallpaper
             }
         }
 
-        // 메모가 하나라도 놓였을 때만 더블클릭을 관찰한다. 입력 이벤트는 바탕화면으로 그대로 통과한다.
+        // 메모 또는 달력이 하나라도 놓였을 때만 바탕화면 클릭/더블클릭을 관찰한다. 입력 이벤트는 바탕화면으로 그대로 통과한다.
         private void UpdateMemoInput()
         {
-            bool needed = monitors.Values.Any(m => m.Items.Values.Any(IsMemo));
+            bool needed = monitors.Values.Any(m => m.Items.Values.Any(r => IsMemo(r) || r.Calendar != null));
             if (!needed && memoInput != null) { memoInput.Dispose(); memoInput = null; }
             if (!needed || memoInput != null) return;
-            try { memoInput = new DesktopMemoInput(Dispatcher, OpenMemoAt); }
-            catch (System.ComponentModel.Win32Exception error) { ReportError("메모 편집 오류", "바탕화면 입력을 연결하지 못했습니다.", error); }
+            try { memoInput = new DesktopMemoInput(Dispatcher, OpenMemoAt, OpenCalendarAt); }
+            catch (System.ComponentModel.Win32Exception error) { ReportError("바탕화면 입력 오류", "바탕화면 입력을 연결하지 못했습니다.", error); }
+        }
+
+        private async void OpenCalendarAt(Native.Point point)
+        {
+            if (shuttingDown || editorWindow != null || memoEditor != null || calendarDetail != null) return;
+            if (Environment.TickCount64 - calendarDetailClosedTick < 250) return;
+            var monitor = monitors.Values.FirstOrDefault(m => m.Screen.Bounds.Contains(point.X, point.Y));
+            if (monitor == null) return;
+            var topmost = monitor.Items.Values
+                .OrderByDescending(r => r.Widget.LayerIndex)
+                .FirstOrDefault(r => r.Widget.ContentBounds.Contains(point.X, point.Y));
+            if (topmost == null || topmost.Calendar == null) return;
+
+            var target = DesktopMemoInput.WindowAt(point);
+            var foreground = DesktopMemoInput.Foreground;
+            if (!await System.Threading.Tasks.Task.Run(() => DesktopMemoInput.IsEmptyDesktop(point))) return;
+            if (shuttingDown || editorWindow != null || memoEditor != null || calendarDetail != null ||
+                DesktopMemoInput.WindowAt(point) != target || DesktopMemoInput.Foreground != foreground ||
+                !monitor.Items.Values.Contains(topmost)) return;
+
+            var bounds = topmost.Widget.ContentBounds;
+            double nx = (point.X - bounds.Left) / (double)Math.Max(1, bounds.Width);
+            double ny = (point.Y - bounds.Top) / (double)Math.Max(1, bounds.Height);
+            DateTime picked = topmost.Calendar.HitTestDate(nx, ny) ?? DateTime.Today;
+
+            var widget = topmost.Settings;
+            bool startMonday = String.Equals((string)BuiltInWidgetOptions.Calendar[0].Value(widget.Options), "월요일", StringComparison.Ordinal);
+            var window = new CalendarDetailWindow(
+                bounds,
+                monitor.Screen.WorkingArea,
+                picked,
+                startMonday,
+                (y, m) => calendarFeeds.TryGetValue(widget.Id, out var feed)
+                    ? feed.Cached(y, m)
+                    : new CalendarMonthData { Year = y, Month = m, Connected = GoogleCalendarService.Shared.IsSignedIn },
+                (y, m, force) => calendarFeeds.TryGetValue(widget.Id, out var feed)
+                    ? feed.RefreshAsync(y, m, force)
+                    : System.Threading.Tasks.Task.FromResult(new CalendarMonthData { Year = y, Month = m, Connected = GoogleCalendarService.Shared.IsSignedIn }),
+                () => EditOptions(widget));
+
+            calendarDetail = window;
+            calendarDetailWidgetId = widget.Id;
+            window.Closed += delegate
+            {
+                if (calendarDetail == window)
+                {
+                    calendarDetail = null;
+                    calendarDetailWidgetId = null;
+                    calendarDetailClosedTick = Environment.TickCount64;
+                }
+            };
+            window.Show();
         }
 
         private static bool IsMemo(WidgetRuntime runtime)
@@ -1063,6 +1210,7 @@ namespace Wallpaper
                     runtime.Calendar.UpdateDate(now);
                     runtime.Widget.Render();
                 }
+                foreach (var id in calendarFeeds.Keys.ToArray()) SyncCalendarFeed(id, false);
             }
             RenderScripts(now);
             if (hostCheck % 15 == 0) UpdatePause();
@@ -1170,15 +1318,18 @@ namespace Wallpaper
             mcpStopping.Cancel();
             if (memoInput != null) memoInput.Dispose();
             if (memoEditor != null) memoEditor.Close();
+            if (calendarDetail != null) calendarDetail.Close();
             SceneLibrary.LogError("앱 종료 PID=" + Process.GetCurrentProcess().Id);
             SystemEvents.DisplaySettingsChanged -= DisplayChanged;
             SystemEvents.UserPreferenceChanged -= PreferenceChanged;
+            GoogleCalendarService.Shared.AuthChanged -= CalendarAuthChanged;
             if (timer != null) timer.Stop();
             if (animationTimer != null) animationTimer.Stop();
             if (editorWindow != null) editorWindow.Close();
             if (sceneWatcher != null) sceneWatcher.Dispose();
             if (settingsWindow != null) settingsWindow.Close();
             foreach (var feed in feeds.Values) feed.Dispose();
+            foreach (var feed in calendarFeeds.Values) feed.Dispose();
             foreach (var monitor in monitors.Values)
             {
                 foreach (var widget in monitor.Widgets.Values) widget.Dispose();
