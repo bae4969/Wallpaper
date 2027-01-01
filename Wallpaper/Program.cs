@@ -112,6 +112,7 @@ namespace Wallpaper
             try { SceneLibrary.EnsureDefaults(); }
             catch (Exception error) { SceneLibrary.LogError("기본 장면을 풀지 못했습니다: " + error.Message); }
             calendarDate = DateTime.Now.Date;
+            SceneLibrary.LogError("바탕화면 준비 확인 " + Native.WaitForDesktop(60000) + "ms" + (Native.DesktopReady() ? "" : " (준비되지 않음)"));
 
             // 트레이 메뉴: Wallpaper / 일시정지·재개 / 설정 / 종료. 디스플레이 편집은 설정 창에서 한다. 설정 창과 같은 다크 테마.
             menu = new ContextMenu();
@@ -265,6 +266,18 @@ namespace Wallpaper
             foreach (var screen in screens)
                 if (!monitors.ContainsKey(screen.DeviceName)) CreateMonitor(screen, main, screens);
             SyncWidgets();
+            UpdateStillBackdrop();
+        }
+
+        // 장면 정지 화면을 Windows 배경으로 지정하거나, 꺼져 있으면 원래 배경으로 되돌린다.
+        private void UpdateStillBackdrop()
+        {
+            if (!preferences.StillBackdrop || String.IsNullOrEmpty(preferences.Scene)) { StartupBackdrop.Restore(); return; }
+            var items = monitors.Values.Where(m => m.Scene != null).Select(m => new StartupBackdrop.Item
+            {
+                Bounds = m.Screen.Bounds, Scene = m.SceneDefinition, Sub = m.IsSub, View = m.View
+            }).ToList();
+            if (items.Count > 0) StartupBackdrop.Update(items, preferences.EffectQuality);
         }
 
         private void CreateMonitor(Forms.Screen screen, Forms.Screen main, Forms.Screen[] screens)
@@ -793,6 +806,7 @@ namespace Wallpaper
                 monitor.Scene.Quality = preferences.EffectQuality;
             }
             if (monitors.Values.Any(m => m.Scene != null && m.RenderScale != preferences.RenderScale)) SyncMonitors();
+            else UpdateStillBackdrop();
         }
 
         private static string SubModeName(SceneDefinition scene)

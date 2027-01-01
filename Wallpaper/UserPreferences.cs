@@ -31,6 +31,8 @@ namespace Wallpaper
         // 배경 세트(장면 id, 빈 값은 Windows 배경화면)와 메인 모니터(모니터 키, 빈 값이면 Windows 주 모니터). 나머지 화면은 서브 구성을 쓴다.
         public string Scene = "";
         public string MainDisplay = "";
+        // 장면의 정지 화면을 Windows 배경으로 지정(앱이 뜨기 전에도 같은 그림이 보인다)
+        public bool StillBackdrop;
         // 장면 목록 표시 순서(장면 id 목록). 비어 있거나 없는 항목은 알파벳 순으로 뒤에 이어 붙인다.
         public readonly List<string> SceneOrder = new List<string>();
         // 2세트로 합친 예전 서브 전용 장면 → 세트 id
@@ -85,6 +87,7 @@ namespace Wallpaper
                 {
                     settings.Scene = (string)sceneElement.Attribute("id") ?? "";
                     settings.MainDisplay = (string)sceneElement.Attribute("main") ?? "";
+                    settings.StillBackdrop = ReadBool(sceneElement, "still", false);
                 }
                 var sceneOrder = document.Element("sceneOrder");
                 if (sceneOrder != null)
@@ -121,7 +124,7 @@ namespace Wallpaper
             var document = new XElement("settings",
                 new XElement("performance", new XAttribute("fps", FrameLimit), new XAttribute("scale", RenderScale.ToString(CultureInfo.InvariantCulture)),
                     new XAttribute("quality", EffectQuality.ToString(CultureInfo.InvariantCulture)), new XAttribute("pauseCovered", PauseWhenCovered), new XAttribute("pauseBattery", PauseOnBattery)),
-                new XElement("scene", new XAttribute("id", Scene), new XAttribute("main", MainDisplay)),
+                new XElement("scene", new XAttribute("id", Scene), new XAttribute("main", MainDisplay), new XAttribute("still", StillBackdrop)),
                 new XElement("widgets", Widgets.Select(WriteWidget)));
             if (SceneOrder.Count > 0)
                 document.Add(new XElement("sceneOrder", SceneOrder.Select(id => new XElement("item", new XAttribute("id", id)))));

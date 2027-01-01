@@ -1010,6 +1010,7 @@ namespace Wallpaper
         private List<string> selectedCalendars = new List<string>();
         private int intervalMinutes = 5;
         private bool disposed;
+        private int earlyRetries;
 
         public event Action<CalendarMonthData> Updated;
 
@@ -1093,7 +1094,13 @@ namespace Wallpaper
                     Events = existing != null ? existing.Events : Array.Empty<CalendarEventItem>(),
                     Error = error.Message
                 };
-                lock (gate) { cache[key] = fallback; }
+                lock (gate)
+                {
+                    cache[key] = fallback;
+                    // 로그온 직후 네트워크가 늦게 연결되면 첫 동기화가 실패한다. 다음 주기까지 비워 두지 않고 15초 뒤 다시 시도한다(최대 8번).
+                    if (!disposed && timer != null && fallback.SyncedAt == null && earlyRetries++ < 8)
+                        timer.Change(TimeSpan.FromSeconds(15), TimeSpan.FromMinutes(intervalMinutes));
+                }
                 RaiseUpdated(fallback);
                 return fallback;
             }

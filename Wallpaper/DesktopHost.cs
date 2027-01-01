@@ -516,6 +516,21 @@ namespace Wallpaper
             return found;
         }
 
+        // 로그온 직후에는 작업 표시줄이나 바탕화면 창이 아직 없다. 이때 배경·위젯을 만들면 실패하므로 준비됐는지 먼저 본다.
+        internal static bool DesktopReady()
+        {
+            if (FindWindow("Shell_TrayWnd", null) == IntPtr.Zero || FindDesktopHost() == IntPtr.Zero) return false;
+            return Environment.OSVersion.Version.Build < 26100 || (GetWindowLong(FindWindow("Progman", null), -20) & 0x00200000) != 0;
+        }
+
+        // 준비될 때까지 기다리고 걸린 시간(ms)을 돌려준다. limit 를 넘기면 그대로 진행한다.
+        internal static long WaitForDesktop(int limit)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            while (!DesktopReady() && watch.ElapsedMilliseconds < limit) System.Threading.Thread.Sleep(100);
+            return watch.ElapsedMilliseconds;
+        }
+
         internal static void RestoreDesktopStyles()
         {
             foreach (var saved in hostStyles)

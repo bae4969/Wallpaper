@@ -199,6 +199,10 @@ namespace Wallpaper
                 Run(() => host.ChangeScene(chosen));
             };
             panel.Children.Add(Card(OptionRow("배경", "메인·서브 모니터에 한 세트로 함께 적용됩니다. 서브는 세트에 따라 메인 아래로 이어지거나 메인을 수면처럼 비춥니다. 장면은 장면 탭에서 관리합니다.", sceneChoice)));
+            var still = Card(Toggle("StillBackdrop", "Windows 배경도 장면 그림으로", "장면의 정지 화면을 Windows 배경으로 지정해, 부팅 직후 앱이 뜨기 전에도 같은 그림이 보입니다. 끄면 원래 배경으로 되돌립니다(슬라이드 쇼·Windows 추천은 마지막 그림으로만 되돌립니다).",
+                preferences.StillBackdrop, value => preferences.StillBackdrop = value));
+            still.Margin = new Thickness(0, 10, 0, 0);
+            panel.Children.Add(still);
 
             panel.Children.Add(Label("메인 모니터", 18));
             AutomationProperties.SetAutomationId(mainChoice, "MainDisplaySelector");
