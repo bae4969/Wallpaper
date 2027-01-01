@@ -112,6 +112,7 @@ namespace Wallpaper
             try { SceneLibrary.EnsureDefaults(); }
             catch (Exception error) { SceneLibrary.LogError("기본 장면을 풀지 못했습니다: " + error.Message); }
             calendarDate = DateTime.Now.Date;
+            SceneLibrary.LogError("바탕화면 준비 확인 " + Native.WaitForDesktop(60000) + "ms" + (Native.DesktopReady() ? "" : " (준비되지 않음)"));
 
             // 트레이 메뉴: Wallpaper / 일시정지·재개 / 설정 / 종료. 디스플레이 편집은 설정 창에서 한다. 설정 창과 같은 다크 테마.
             menu = new ContextMenu();
