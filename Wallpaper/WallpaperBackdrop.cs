@@ -24,11 +24,16 @@ namespace Wallpaper
             this.color = color;
         }
 
+        internal static IDesktopWallpaper OpenDesktop()
+        {
+            return (IDesktopWallpaper)Activator.CreateInstance(
+                Type.GetTypeFromCLSID(new Guid("C2CF3110-460E-4FC1-B9D0-8A1C0C9CC4BD")));
+        }
+
         public static WallpaperBackdrop Load(Forms.Screen screen)
         {
             var bounds = screen.Bounds;
-            var desktop = (IDesktopWallpaper)Activator.CreateInstance(
-                Type.GetTypeFromCLSID(new Guid("C2CF3110-460E-4FC1-B9D0-8A1C0C9CC4BD")));
+            var desktop = OpenDesktop();
             string filename = null;
             uint background;
             int position;
@@ -125,11 +130,11 @@ namespace Wallpaper
         }
 
         [StructLayout(LayoutKind.Sequential)]
-        private struct Rect { public int Left, Top, Right, Bottom; }
+        internal struct Rect { public int Left, Top, Right, Bottom; }
 
-        // Windows SDK의 IDesktopWallpaper 순서대로 선언한다. 조회 메서드만 호출한다.
+        // Windows SDK의 IDesktopWallpaper 순서대로 선언한다. 배경을 바꾸는 메서드는 StartupBackdrop 만 호출한다.
         [ComImport, Guid("B92B56A9-8B55-4E14-9A89-0199BBB6F93B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        private interface IDesktopWallpaper
+        internal interface IDesktopWallpaper
         {
             void SetWallpaper([MarshalAs(UnmanagedType.LPWStr)] string monitor, [MarshalAs(UnmanagedType.LPWStr)] string wallpaper);
             void GetWallpaper([MarshalAs(UnmanagedType.LPWStr)] string monitor, [MarshalAs(UnmanagedType.LPWStr)] out string wallpaper);

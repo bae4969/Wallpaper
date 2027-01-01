@@ -266,6 +266,18 @@ namespace Wallpaper
             foreach (var screen in screens)
                 if (!monitors.ContainsKey(screen.DeviceName)) CreateMonitor(screen, main, screens);
             SyncWidgets();
+            UpdateStillBackdrop();
+        }
+
+        // 장면 정지 화면을 Windows 배경으로 지정하거나, 꺼져 있으면 원래 배경으로 되돌린다.
+        private void UpdateStillBackdrop()
+        {
+            if (!preferences.StillBackdrop || String.IsNullOrEmpty(preferences.Scene)) { StartupBackdrop.Restore(); return; }
+            var items = monitors.Values.Where(m => m.Scene != null).Select(m => new StartupBackdrop.Item
+            {
+                Bounds = m.Screen.Bounds, Scene = m.SceneDefinition, Sub = m.IsSub, View = m.View
+            }).ToList();
+            if (items.Count > 0) StartupBackdrop.Update(items, preferences.EffectQuality);
         }
 
         private void CreateMonitor(Forms.Screen screen, Forms.Screen main, Forms.Screen[] screens)
@@ -794,6 +806,7 @@ namespace Wallpaper
                 monitor.Scene.Quality = preferences.EffectQuality;
             }
             if (monitors.Values.Any(m => m.Scene != null && m.RenderScale != preferences.RenderScale)) SyncMonitors();
+            else UpdateStillBackdrop();
         }
 
         private static string SubModeName(SceneDefinition scene)
